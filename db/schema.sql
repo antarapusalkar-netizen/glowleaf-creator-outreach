@@ -97,3 +97,6 @@ CREATE INDEX IF NOT EXISTS events_batch_idx  ON events (batch_id, invite_id, at)
 -- Changes after the first version (safe to repeat on an existing database).
 ALTER TABLE invitations ADD COLUMN IF NOT EXISTS sheet_row integer;
 ALTER TABLE invitations ALTER COLUMN status SET DEFAULT 'AWAITING_REPLY';
+-- Phase 4: a reply is "claimed" when processed; if OpenAI fails it is released with the error so it can be retried.
+ALTER TABLE replies ADD COLUMN IF NOT EXISTS processed_at timestamptz;
+ALTER TABLE replies ADD COLUMN IF NOT EXISTS error text;

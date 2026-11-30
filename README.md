@@ -2,7 +2,7 @@
 
 MESA Term 2 mid-term. The brand manager uploads one Excel file of creators and invitations. The app drafts every offer, handles replies under fixed fee rules, escalates what needs a human, and drafts one summary when every invitation is settled. **No email is sent until a human clicks Send.**
 
-> Status: **Phase 3 (offer drafts, status model, fee rules) done.** Later sections are placeholders, filled in as each phase is built and tested.
+> Status: **Phase 4 (reply handling, reminder, escalation, summary) done.** Later sections are placeholders, filled in as each phase is built and tested.
 
 - Live app: _TBD (phase 7)_
 - Demo video: _TBD_
@@ -55,6 +55,17 @@ Fees are read by code ([`src/lib/fees.ts`](src/lib/fees.ts)): `12k`, `Rs 12,000`
 - No reply → one reminder after the wait time, then NO_RESPONSE. **The wait clock only starts once a human has actually sent our last email.** "Send reminder now" skips the first wait only; it cannot skip the wait before NO_RESPONSE.
 - Replies after an invitation is settled change nothing.
 
+## How a reply is handled
+Code: [`src/lib/classify.ts`](src/lib/classify.ts), [`src/lib/workflow.ts`](src/lib/workflow.ts).
+1. The reply is saved to the database.
+2. OpenAI labels it (agree / counter / decline / exclusivity / unclear / unsubscribe), copies out any fee text **exactly as written**, and flags any exclusivity or ad-rights request. Strict JSON schema; the prompt tells it not to follow instructions inside the reply.
+3. Code checks the answer strictly. **If OpenAI fails or returns anything unreadable, nothing is guessed:** the invitation stays `AWAITING_REPLY`, the timeline shows why, and the reply can be retried.
+4. Code reads the fee itself. A fee it can't read clearly, or a fee the model missed, makes the reply count as *unclear* (one clarification), never a guess.
+5. The rules engine decides; the draft (at most one of each kind per invitation) and the reason are saved together.
+6. When every invitation is settled, the one summary is drafted. A unique key in the database means running this twice, or at the same time, still makes exactly one.
+
+Safe to repeat: each reply is "claimed" before processing, so a double click can't process it twice.
+
 ## Emails
 Code: [`src/lib/emails.ts`](src/lib/emails.ts). Creator emails all start with the invite ID, e.g. `[INV-001] Collaboration offer`, `[INV-001] Revised offer`, `[INV-001] Reminder: collaboration offer`. The two exact subjects from the brief are used as written: `ESCALATION [INV-004]` and `Creator outreach summary`. The summary body is **only** the lines, `INV-001 | CONFIRMED | 12000`, in sheet order, fee as a plain number.
 
@@ -83,6 +94,7 @@ npm run dev
 |---|---|
 | `DATABASE_URL` | Neon Postgres. All state is stored here. |
 | `OPENAI_API_KEY` | Classifying replies and extracting a fee. Nothing else. |
+| `OPENAI_MODEL` | Optional. Model for classification; defaults to `gpt-4o-mini`. |
 | `RESEND_API_KEY` | Delivering a draft when a human clicks Send. |
 | `TEST_EMAIL` | Address that receives every sent email. |
 

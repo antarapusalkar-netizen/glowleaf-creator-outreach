@@ -2,7 +2,8 @@
 // Returns whole rupees, or null when the amount is missing or ambiguous (e.g. a range "12-15k").
 // Pure code; the AI model never decides the number.
 
-const CURRENCY = /(₹|\brs\.?|\binr\b|\brupees?\b|\/-)/gi;
+const DATES = /\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b/g;
+const CURRENCY =/(₹|\brs\.?|\binr\b|\brupees?\b|\/-)/gi;
 
 // number, optional unit. Units: k / thousand, lakh / lac / l.
 const AMOUNT = /(\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*(k|thousand|lakhs?|lacs?|l)?\b/gi;
@@ -11,7 +12,10 @@ export function parseFee(input: string | number | null | undefined): number | nu
   if (input === null || input === undefined) return null;
   if (typeof input === "number") return Number.isFinite(input) && input > 0 ? Math.round(input) : null;
 
-  const s = input.toLowerCase().replace(CURRENCY, " ");
+  const s = input
+    .toLowerCase()
+    .replace(DATES, " ") // "2026-12-15" or "15/12/2026" is a date, not a fee
+    .replace(CURRENCY, " ");
   const amounts: number[] = [];
   for (const m of s.matchAll(AMOUNT)) {
     const n = Number(m[1].replace(/,/g, ""));
