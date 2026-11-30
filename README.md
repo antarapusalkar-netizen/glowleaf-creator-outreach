@@ -2,7 +2,7 @@
 
 MESA Term 2 mid-term. The brand manager uploads one Excel file of creators and invitations. The app drafts every offer, handles replies under fixed fee rules, escalates what needs a human, and drafts one summary when every invitation is settled. **No email is sent until a human clicks Send.**
 
-> Status: **Phase 4 (reply handling, reminder, escalation, summary) done.** Later sections are placeholders, filled in as each phase is built and tested.
+> Status: **Phase 5 (dashboard, sending, JSON endpoint) done.** Later sections are placeholders, filled in as each phase is built and tested.
 
 - Live app: _TBD (phase 7)_
 - Demo video: _TBD_
@@ -69,8 +69,40 @@ Safe to repeat: each reply is "claimed" before processing, so a double click can
 ## Emails
 Code: [`src/lib/emails.ts`](src/lib/emails.ts). Creator emails all start with the invite ID, e.g. `[INV-001] Collaboration offer`, `[INV-001] Revised offer`, `[INV-001] Reminder: collaboration offer`. The two exact subjects from the brief are used as written: `ESCALATION [INV-004]` and `Creator outreach summary`. The summary body is **only** the lines, `INV-001 | CONFIRMED | 12000`, in sheet order, fee as a plain number.
 
+## Dashboard
+One page ([`src/app/Dashboard.tsx`](src/app/Dashboard.tsx)): upload button → plain-language file errors (sheet, row, problem) → progress and status board (one row per invitation, plain English) → the summary draft once everything is settled → every draft email with **To** (real address), subject and body, plus **Send** and **Edit**, and a **Send all** button. Each draft shows **Draft / Sent / Failed**. Every upload is kept; older uploads can be picked from the "Upload" menu.
+
+## Sending (human in the loop)
+- Nothing is sent automatically. **Send** delivers through Resend to `TEST_EMAIL` only, and the card shows "Delivered to test inbox, would go to &lt;real address&gt;".
+- **Edit** saves the new body; that saved text is exactly what Send delivers. Subjects are not editable, so the required subject formats can't be broken. Sent emails can't be edited.
+- **Safe to click twice:** Send claims the email in the database first, so overlapping clicks deliver one email (tested with 3 at once).
+- **Refused:** any email to a creator who asked not to be emailed again; a reminder whose invitation is already settled.
+- **Failures never crash:** the draft stays, is marked Failed with the reason (e.g. missing key, Resend refusal), and can be retried.
+- **Resend's test sender** `onboarding@resend.dev` (the default `from`) only delivers to the email address of the Resend account owner; any other address gets a 403 "You can only send testing emails to your own email address". So `TEST_EMAIL` must be that address, or set `RESEND_FROM` to an address on a domain verified in Resend. (Source: [Resend docs](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain).)
+
+## Reliability
+- **Database timeouts:** every database call has a 15 s timeout and is retried once if the connection fails. If it still fails, the app shows "The database is waking up or busy… Please wait a few seconds and try again." (HTTP 503 JSON), never a crash.
+- **Region:** the Neon database is in AWS `us-west-2` (Oregon); `vercel.json` pins functions to Vercel region `pdx1` (Portland, the same AWS region).
+- **No-reply check:** runs every time a batch is opened (`GET /api/batches/:id`), so reminders, NO_RESPONSE and the summary appear when due.
+
 ## HTTP API
-_TBD (phase 5)._ **Assumption:** the upload is also exposed as a plain HTTP endpoint returning JSON, because it is not known whether the grader reads the screen or a response.
+> **Assumption:** it is not known whether the grader reads the screen or an HTTP response, so the upload is also a plain endpoint returning JSON.
+
+`POST /api/upload`: send the Excel file as `multipart/form-data` (any field name; the first file is used) or as the raw request body. Returns **200** with:
+```json
+{
+  "ok": true,
+  "batch": { "id": "…", "file_name": "template.xlsx", "valid": true, "mode": "real", "uploaded_at": "…" },
+  "errors": [],
+  "statuses": [{ "invite_id": "INV-001", "creator_name": "Riya Kapoor", "status": "AWAITING_REPLY", "status_text": "Email drafted; waiting for you to click Send.", "agreed_fee": null }],
+  "drafts": [{ "id": "…", "invite_id": "INV-001", "kind": "offer", "to": "riya.kapoor@example.com", "subject": "[INV-001] Collaboration offer", "body": "…", "state": "Draft" }],
+  "summary": null,
+  "events": []
+}
+```
+A rejected file also returns 200, with `"ok": false`, `errors: [{ "sheet", "row", "column", "problem" }]`, and no statuses or drafts. No file attached → 400; file over 4 MB → 413; database unreachable → 503; all as JSON with a `message`.
+
+Other endpoints: `GET /api/batches`, `GET /api/batches/:id` (same shape), `POST /api/emails/:id/send`, `PATCH /api/emails/:id` with `{ "body": "…" }`, `POST /api/batches/:id/send-all`.
 
 ## Decisions and assumptions
 - Every upload is a separate batch; nothing is overwritten.
@@ -96,7 +128,8 @@ npm run dev
 | `OPENAI_API_KEY` | Classifying replies and extracting a fee. Nothing else. |
 | `OPENAI_MODEL` | Optional. Model for classification; defaults to `gpt-4o-mini`. |
 | `RESEND_API_KEY` | Delivering a draft when a human clicks Send. |
-| `TEST_EMAIL` | Address that receives every sent email. |
+| `TEST_EMAIL` | Address that receives every sent email. With Resend's test sender it must be your Resend account's email. |
+| `RESEND_FROM` | Optional. Sender address on a domain verified in Resend; defaults to `onboarding@resend.dev`. |
 
 ## Stack
 Next.js (App Router) on Vercel, Neon Postgres, OpenAI, Resend, Vitest.

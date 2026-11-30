@@ -100,3 +100,8 @@ ALTER TABLE invitations ALTER COLUMN status SET DEFAULT 'AWAITING_REPLY';
 -- Phase 4: a reply is "claimed" when processed; if OpenAI fails it is released with the error so it can be retried.
 ALTER TABLE replies ADD COLUMN IF NOT EXISTS processed_at timestamptz;
 ALTER TABLE replies ADD COLUMN IF NOT EXISTS error text;
+-- Phase 5: sending. sending_at = a send is in progress (makes a double click send one email only).
+ALTER TABLE emails ADD COLUMN IF NOT EXISTS sending_at timestamptz;
+ALTER TABLE emails ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0;
+ALTER TABLE emails ADD COLUMN IF NOT EXISTS delivered_to text;
+ALTER TABLE emails ADD COLUMN IF NOT EXISTS edited_at timestamptz;
