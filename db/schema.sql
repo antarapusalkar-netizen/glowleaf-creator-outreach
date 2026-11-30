@@ -1,0 +1,99 @@
+-- Glowleaf creator outreach schema.
+-- Every statement is safe to run again (IF NOT EXISTS), so `npm run db:migrate` can be repeated.
+
+-- One row per uploaded Excel file. Each upload is its own batch; nothing is overwritten.
+-- mode = 'real' or 'simulated' so simulated results are never mixed with real ones.
+CREATE TABLE IF NOT EXISTS batches (
+  id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  created_at             timestamptz NOT NULL DEFAULT now(),
+  file_name              text,
+  mode                   text NOT NULL DEFAULT 'real' CHECK (mode IN ('real', 'simulated')),
+  is_valid               boolean NOT NULL DEFAULT false,
+  errors                 jsonb NOT NULL DEFAULT '[]'::jsonb,
+  reminder_wait_minutes  integer NOT NULL DEFAULT 1440,
+  all_settled_at         timestamptz
+);
+
+-- Rows from the "Creators" sheet, scoped to a batch.
+CREATE TABLE IF NOT EXISTS creators (
+  batch_id      uuid NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+  creator_id    text NOT NULL,
+  name          text,
+  email         text NOT NULL,
+  niche         text,
+  standard_fee  integer NOT NULL,
+  max_fee       integer NOT NULL,
+  PRIMARY KEY (batch_id, creator_id)
+);
+
+-- Rows from the "Invitations" sheet plus the negotiation state the code tracks.
+-- status is decided by plain code only (see src/lib), never by the AI model.
+CREATE TABLE IF NOT EXISTS invitations (
+  batch_id              uuid NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+  invite_id             text NOT NULL,
+  creator_id            text NOT NULL,
+  campaign              text,
+  deliverables          text,
+  post_deadline         text,
+  manager_email         text NOT NULL,
+  sheet_row             integer,
+  status                text NOT NULL DEFAULT 'AWAITING_REPLY',
+  agreed_fee            integer,
+  offered_fee           integer,
+  max_fee_offered       boolean NOT NULL DEFAULT false,
+  clarification_asked   boolean NOT NULL DEFAULT false,
+  reminder_sent_at      timestamptz,
+  unsubscribed          boolean NOT NULL DEFAULT false,
+  last_outbound_at      timestamptz,
+  settled_at            timestamptz,
+  created_at            timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (batch_id, invite_id),
+  FOREIGN KEY (batch_id, creator_id) REFERENCES creators(batch_id, creator_id)
+);
+
+-- Every email the system would send. Nothing is sent until a human clicks Send.
+-- dedupe_key + UNIQUE makes drafting safe to repeat (e.g. 'summary', 'offer', 'reminder').
+CREATE TABLE IF NOT EXISTS emails (
+  id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  batch_id       uuid NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+  invite_id      text,
+  kind           text NOT NULL,
+  dedupe_key     text NOT NULL,
+  to_address     text NOT NULL,
+  subject        text NOT NULL,
+  body           text NOT NULL,
+  state          text NOT NULL DEFAULT 'draft' CHECK (state IN ('draft', 'sent', 'failed')),
+  last_error     text,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  sent_at        timestamptz,
+  UNIQUE (batch_id, dedupe_key)
+);
+
+-- Creator replies entered via the Reply tester or Simulation mode.
+CREATE TABLE IF NOT EXISTS replies (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  batch_id        uuid NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+  invite_id       text NOT NULL,
+  body            text NOT NULL,
+  source          text NOT NULL CHECK (source IN ('manual', 'simulated')),
+  classification  jsonb,
+  received_at     timestamptz NOT NULL DEFAULT now()
+);
+
+-- Timeline: every step with the plain-English reason for each decision.
+CREATE TABLE IF NOT EXISTS events (
+  id          bigserial PRIMARY KEY,
+  batch_id    uuid NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+  invite_id   text,
+  at          timestamptz NOT NULL DEFAULT now(),
+  kind        text NOT NULL,
+  message     text NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS emails_batch_idx  ON emails (batch_id, created_at);
+CREATE INDEX IF NOT EXISTS replies_batch_idx ON replies (batch_id, invite_id, received_at);
+CREATE INDEX IF NOT EXISTS events_batch_idx  ON events (batch_id, invite_id, at);
+
+-- Changes after the first version (safe to repeat on an existing database).
+ALTER TABLE invitations ADD COLUMN IF NOT EXISTS sheet_row integer;
+ALTER TABLE invitations ALTER COLUMN status SET DEFAULT 'AWAITING_REPLY';

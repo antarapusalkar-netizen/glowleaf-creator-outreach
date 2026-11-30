@@ -1,0 +1,87 @@
+# CLAUDE.md — Glowleaf Skincare Creator Outreach (MESA Term 2 mid-term)
+
+This is an exam, graded by an automated script plus AI. **Do not invent data, features, APIs or numbers.** If something is unclear, ask the user before building it. Build in the phases at the end; after each phase, explain in simple language what changed and stop for the user's OK. **Never claim something works unless it has actually been tested.**
+
+## CONTEXT
+Glowleaf is a Mumbai skincare brand running ~4 influencer campaigns a month, each needing 12-15 micro-creators. Today the brand manager emails creators one by one; locking a campaign takes ~9 days and ~1 in 4 deals closes above the approved rate. The owner wants deals closed in a day without the manager being the bottleneck on every fee. The manager uploads the creator list for a campaign and hears back once, with every creator confirmed or clearly accounted for.
+
+## HOW IT WILL BE GRADED (design for this)
+A script uploads ONLY an Excel file to the live app and checks what the app/dashboard shows. Marks: link opens with no login (10), case tests pass (20), output correct and in the brief's format (15), exceptions handled without crashing (15), demo video (20), public GitHub repo (10), Vercel deployment matching the repo (10). **The app must never crash on bad input.**
+
+## INPUT (exact format, the only test input)
+Excel, two sheets.
+- Sheet "Creators": creator_id, name, email, niche, standard_fee, max_fee
+- Sheet "Invitations": invite_id, creator_id, campaign, deliverables, post_deadline, manager_email
+
+Template example: C001 Riya Kapoor, riya.kapoor@example.com, Skincare, 10000, 14000 / INV-001, C001, Glow Serum Launch, "1 Reel and 2 Stories", 2026-12-15, manager@example.com.
+Creators are reachable by email only.
+
+## STEP 0: FILE VALIDATION (before any email is drafted)
+If a sheet is missing, an invitation names a creator_id not in Creators, a creator has no email, or an invitation has no manager_email: show the manager a clear message (sheet, row, problem), draft NO creator emails, and keep the app running. Also handle gracefully, with clear messages: empty file, non-Excel file, missing columns, duplicate invite IDs, non-numeric fees, max_fee below standard_fee.
+
+## FEE RULES (enforced in CODE only; the AI model never decides)
+- First offer = the creator's standard_fee.
+- Asks for more than standard, up to max_fee: agree at that fee.
+- Asks for more than max_fee: come back ONCE with max_fee, never above it, whatever they say about audience or other offers. If they still want more: polite no.
+- A deal (CONFIRMED) exists only when the creator clearly said yes to a specific fee.
+- Fees written like "12k" or "Rs 12,000" must be read correctly.
+
+## REPLY RULES
+- Asks for exclusivity or the right to reuse content in ads (not in the brief): neither agree nor refuse. Escalate to the manager. Status ESCALATED. This includes "yes, but with exclusivity".
+- Unclear reply: ask once for clarification; if still unclear, treat as a no.
+- No reply: ONE reminder; if still none, NO_RESPONSE and never contact again.
+- Creator asks not to be emailed again: never draft another email to them (shown as DECLINED in the summary; user's suggestion, the brief is silent).
+- OpenAI only classifies a reply (agree / counter with a fee / decline / exclusivity or ad-rights request / unclear / unsubscribe) and extracts any fee. Plain code makes every decision.
+
+## HUMAN-IN-THE-LOOP EMAIL (user's decision for this exam)
+No email is sent automatically. Every email the system would send appears on the dashboard as a DRAFT showing: To (the real address from the sheet), subject, body, and the invitation it belongs to. Under each draft: "Send" and "Edit" buttons. A "Send all" button is also allowed (user's addition for 12-15 creators). Only when a human clicks Send is the email delivered, via Resend, to the TEST_EMAIL env address (the user's own address), because this is an exam. Show clearly "Delivered to test inbox, would go to <real address>". Mark each draft as Draft / Sent / Failed. A failed send must never crash the app; the draft stays visible and can be retried.
+
+## EMAIL FORMATS
+- EVERY email subject starts with the invite ID, e.g. "[INV-001] Collaboration offer".
+- Offer email: the campaign, deliverables, post_deadline and the standard fee for that creator.
+- Escalation to the manager, one per invitation needing her decision, subject exactly: `ESCALATION [INV-004]` (body: what the creator asked for, in their own words).
+- When ALL invitations are settled (CONFIRMED / DECLINED / NO_RESPONSE / ESCALATED), ONE summary email, subject exactly: `Creator outreach summary`. One line per invitation, exactly:
+  ```
+  INV-001 | CONFIRMED | 12000
+  INV-002 | DECLINED | -
+  INV-003 | NO_RESPONSE | -
+  INV-004 | ESCALATED | -
+  ```
+- "Settled" means the status is decided, not that an email was sent. The summary is drafted once, never duplicated, even if the check runs twice.
+
+## HOW REPLIES ENTER THE APP
+Real creator inboxes are not part of grading. Replies enter through (a) a "Reply tester" screen where the user pastes a creator's reply for a chosen invitation, and (b) a "Simulation mode" button, clearly labelled SIMULATED everywhere it shows, that feeds sample replies (agree, ask for more, above-max, exclusivity, unclear, silence) so the full flow appears quickly. Simulated results must never be mixed with real ones. Reminder wait time is adjustable, with a "Send reminder now" button.
+
+## FEATURES (core first; extras must never touch core logic)
+Core: file validation, offer drafts, reply handling, escalation drafts, summary draft, human Send.
+Extras in this order: (1) live status board, one row per invitation in plain English; (2) per-invitation timeline of every email with the reason for each decision (e.g. "asked 13,000, max 14,000, so agreed"); (3) plain-language file errors; (4) results download/copy in the exact summary format; (5) before/after panel using ONLY real timestamps captured by the app, no invented numbers.
+
+UI: one page, modern and polished, easy for a non-technical manager: one upload button, clear progress, status board, drafts below. Also expose the upload as a plain HTTP endpoint returning structured JSON (statuses, errors, drafts), as the user doesn't know whether the grader reads the screen or a response (assumption, marked as such in README).
+
+## STACK AND RULES
+Next.js on Vercel, Neon Postgres (all state in the database, nothing in memory, every action safe to repeat), OpenAI, Resend, GitHub public repo. The app is a public link with no login. Keep secrets in env vars (OPENAI_API_KEY, RESEND_API_KEY, DATABASE_URL, TEST_EMAIL), never in the repo. Short README and a .env.example. Keep code simple and clean; the repo must match what is deployed.
+
+## DECISIONS CONFIRMED BY THE USER (2026-11-30)
+1. **Database:** a new Neon project "glowleaf-outreach" created in the user's connected Neon account. DATABASE_URL lives only in local `.env` / Vercel env.
+2. **Summary recipients:** still ONE summary draft; every distinct manager_email in the batch goes in its To field.
+3. **Fee below standard:** if a creator clearly agrees to a specific fee below standard_fee, CONFIRMED at their lower fee.
+4. **Re-upload:** every upload creates a new, separate batch with its own drafts and summary. Nothing is overwritten. Dashboard shows the latest batch; older batches stay selectable.
+
+## PHASES (stop after each for the user's OK)
+1. Project setup, database, CLAUDE.md, README skeleton.
+2. Excel parsing and full validation with clear errors, tested against the template and against each bad-file case.
+3. Offer drafts, status model, fee-rule code with automated tests, including above-max and "12k" cases.
+4. Reply handling (OpenAI classification + code decisions), reminder, escalation drafts, summary draft, safe to repeat.
+5. Dashboard: upload, status board, drafts with Send/Edit, Resend delivery, failure handling.
+6. Reply tester, Simulation mode, timeline, download, before/after panel.
+7. Deploy to Vercel, test the live link in a private window, final checklist for all 7 graded items.
+
+## ENGINEERING NOTES (for whoever works on this repo)
+- Pure logic (fee rules, fee parsing, validation, decisions) lives in `src/lib/` with no DB or network imports, so it is unit-testable with `npm test` (Vitest).
+- Database schema lives in `db/schema.sql`; apply it with `npm run db:migrate`. Every table is created with `IF NOT EXISTS` so the migration is safe to repeat.
+- File validation: `src/lib/workbook.ts` (`parseWorkbook`) never throws; it returns `{ ok, creators, invitations, errors[] }` with errors as `{ sheet, row, column, problem }`. If `ok` is false, draft nothing. Extra checks beyond the brief (invalid email format, duplicate creator_id, zero/negative/decimal fee, empty campaign/deliverables/post_deadline) are listed in README. Fees in the SHEET must be plain numbers (`10000` or `10,000`); "12k" parsing is for replies only.
+- Test fixtures: `tests/fixtures.ts` builds them; `npm run fixtures` writes them to `fixtures/`. The template fixture uses only the brief's example row.
+- Rules engine: `src/lib/rules.ts` (`decideReply`, `decideSilence`) is pure and returns `{ next, email, reason, changed }`. All fee/status logic lives there; never put decisions in the OpenAI prompt or the UI. `src/lib/fees.ts` parses fees; `src/lib/emails.ts` builds every email text; `src/lib/batches.ts` persists batches and offer drafts.
+- Phase 3 interpretations (in README): plain "yes" confirms at the fee on the table; "more" with no amount = unclear; one reminder per invitation in total; the wait clock starts at the actual Send time of our latest email; summary body is only the lines; no email on a creator decline or on a second unclear reply.
+- DB tests (`tests/db.test.ts`) hit the real Neon DB and delete only the batches they create. Neon can take a few seconds to wake up, hence the 30s timeout; the live app must retry/handle this gracefully (phase 5).
+- Every write that could be repeated (drafting an email, drafting the summary) is guarded by a unique constraint in the database, not by in-memory checks.
