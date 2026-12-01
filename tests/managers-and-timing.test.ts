@@ -120,9 +120,10 @@ describe.skipIf(!process.env.DATABASE_URL)("F2 two managers, F3 late reply and t
     expect(subjects()).not.toContain("[INV-001] Reminder: collaboration offer"); // clock restarted at the revised offer
     await check(46);
     expect(subjects()).toContain("[INV-001] Reminder: collaboration offer");
-    await check(46 + 59);
+    // The no-reply clock starts when the reminder was actually SENT (real time, just now), not at "minute 46".
+    await check(59);
     expect((await batchView(b))!.statuses[0].status).toBe("AWAITING_REPLY");
-    await check(46 + 61);
+    await check(61);
     expect((await batchView(b))!.statuses[0].status).toBe("NO_RESPONSE");
     // ≈ 100 + 45 + 60 = 205 minutes from the offer: past the 2-hour expectation, by design (no 2-hour rule).
     expect(g.sent.filter((s) => s.subject === "Creator outreach summary")).toHaveLength(1);
