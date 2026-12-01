@@ -1,19 +1,18 @@
 # Glowleaf Skincare: Creator Outreach
 
-MESA Term 2 mid-term. The brand manager uploads one Excel file of creators and invitations. The app drafts every offer, handles replies under fixed fee rules, escalates what needs a human, and drafts one summary when every invitation is settled. **No email is sent until a human clicks Send.**
+MESA Term 2 mid-term. The brand manager uploads one Excel file of creators and invitations. The app emails every creator an offer **automatically through Gmail**, reads their email replies, answers them under fixed fee rules, escalates what needs a human, and sends one summary to the manager when every invitation is settled. **Test mode** (only allowlisted addresses get email) and a **Pause all sending** switch keep it safe.
 
 - **Live app (no login):** https://glowleaf-creator-outreach-delta.vercel.app
 - Demo video: _to be added_
 
 ## How it works
-1. **Upload** the Excel file. The file is checked first (Step 0). If anything is wrong, the page lists every problem by sheet and row, and **no email is drafted**.
-2. For a valid file, one **offer draft** per invitation is created at the creator's `standard_fee`.
-3. A person reviews each draft and clicks **Send** (or **Send all**). For this exam, emails go to `TEST_EMAIL` only.
-4. **Replies** come in through the Reply tester (or Simulation mode). OpenAI only labels the reply; plain code applies the fee and reply rules and drafts the next email: a confirmation, a revised offer at max, a clarification, a polite no, or an escalation to the manager.
-5. With **no reply**, one reminder is drafted after the wait time; still nothing means NO_RESPONSE.
-6. When **every** invitation is settled (CONFIRMED / DECLINED / NO_RESPONSE / ESCALATED), **one** summary email is drafted for the manager, in the exact format.
+1. **Upload** the Excel file. The file is checked first (Step 0). If anything is wrong, the page lists every problem by sheet and row, and **no email is sent**.
+2. For a valid file, one **offer** per invitation (at the creator's `standard_fee`) is sent **automatically through Gmail**. In test mode, addresses not on `TEST_ALLOWLIST` are **held**; while **Pause all sending** is on, everything waits.
+3. **Replies** arrive by email and are read on every check (about every 5 minutes). OpenAI only labels the reply; plain code applies the fee and reply rules and sends the next email: a confirmation, a revised offer at max, a clarification, a polite no, or an escalation to the manager.
+4. With **no reply**, one reminder is sent after the reminder wait; still nothing after the no-reply wait means NO_RESPONSE.
+5. When **every** invitation is settled (CONFIRMED / DECLINED / NO_RESPONSE / ESCALATED), **one** summary email goes to the manager, in the exact format.
 
-**How to try it:** upload the template ([`fixtures/template.xlsx`](fixtures/template.xlsx)), or click **Run SIMULATED demo** to see a full run with sample replies.
+**How to try it:** upload the template ([`fixtures/template.xlsx`](fixtures/template.xlsx)) and every creator in it is emailed automatically (in test mode only allowlisted addresses; the rest are held), or click **Run SIMULATED demo** to see a full run with sample replies (nothing is sent).
 
 ## Input file
 Excel, two sheets:
@@ -75,24 +74,19 @@ Safe to repeat: each reply is "claimed" before processing, so a double click can
 Code: [`src/lib/emails.ts`](src/lib/emails.ts). Creator emails all start with the invite ID, e.g. `[INV-001] Collaboration offer`, `[INV-001] Revised offer`, `[INV-001] Reminder: collaboration offer`. The two exact subjects from the brief are used as written: `ESCALATION [INV-004]` and `Creator outreach summary`. The summary body is **only** the lines, `INV-001 | CONFIRMED | 12000`, in sheet order, fee as a plain number.
 
 ## Dashboard
-One page ([`src/app/Dashboard.tsx`](src/app/Dashboard.tsx)): upload button → plain-language file errors (sheet, row, problem) → progress and status board (one row per invitation, plain English) → the summary draft once everything is settled → every draft email with **To** (real address), subject and body, plus **Send** and **Edit**, and a **Send all** button. Each draft shows **Draft / Sent / Failed**. Every upload is kept; older uploads can be picked from the "Upload" menu.
+One page ([`src/app/Dashboard.tsx`](src/app/Dashboard.tsx)): upload button → plain-language file errors (sheet, row, problem) → status cards, chart and status board (one row per invitation, plain English, with a timeline) → results and the summary once everything is settled → every email with **To** (real address), subject and body, marked **Draft / Sent / Failed / Held**. Right panel: **Gmail** connection, **Sending** (test mode or LIVE, **Pause all sending**, "Last check", **Check now**) and the SIMULATED demo. **Edit** changes an email's text before it is sent; **Send** / **Send all** send waiting emails right away (Pause and test mode still apply). Every upload is kept; older uploads can be picked from the "Upload" menu.
 
-## Sending (original human-in-the-loop design, replaced by Gmail automation above)
-- Nothing is sent automatically. **Send** delivers through Resend to `TEST_EMAIL` only, and the card shows "Delivered to test inbox, would go to &lt;real address&gt;".
-- **Edit** saves the new body; that saved text is exactly what Send delivers. Subjects are not editable, so the required subject formats can't be broken. Sent emails can't be edited.
-- **Safe to click twice:** Send claims the email in the database first, so overlapping clicks deliver one email (tested with 3 at once).
-- **Refused:** any email to a creator who asked not to be emailed again; a reminder whose invitation is already settled.
-- **Failures never crash:** the draft stays, is marked Failed with the reason (e.g. missing key, Resend refusal), and can be retried.
-- **Resend's test sender** `onboarding@resend.dev` (the default `from`) only delivers to the email address of the Resend account owner; any other address gets a 403 "You can only send testing emails to your own email address". So `TEST_EMAIL` must be that address, or set `RESEND_FROM` to an address on a domain verified in Resend. (Source: [Resend docs](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain).)
+## Earlier design (replaced)
+Before Gmail automation, nothing was sent automatically: a person clicked **Send** and Resend delivered every email to one `TEST_EMAIL` address. That design is replaced by Gmail automation; uploads made in that era are never sent automatically and still show "Delivered to test inbox, would go to …" on their emails.
 
 ## Reliability
 - **Database timeouts:** every database call has a 15 s timeout and is retried once if the connection fails. If it still fails, the app shows "The database is waking up or busy… Please wait a few seconds and try again." (HTTP 503 JSON), never a crash.
 - **Region:** the Neon database is in AWS `us-west-2` (Oregon); `vercel.json` pins functions to Vercel region `pdx1` (Portland, the same AWS region).
-- **No-reply check:** runs every time a batch is opened (`GET /api/batches/:id`), so reminders, NO_RESPONSE and the summary appear when due.
+- **The check** (read replies → reminders / NO_RESPONSE → send) runs every 5 minutes from the outside timer, once a day from Vercel cron (backup), and when the dashboard is open (at most once a minute). Only one check runs at a time.
 
 ## Extras (phase 6)
-- **Reply tester:** choose an invitation, paste a creator's reply, and see the decision, the reason and any new draft. It uses the real OpenAI classifier; if OpenAI fails, nothing changes and the reply is listed for **Retry**. It is only available on real uploads.
-- **Reminders:** each upload has an adjustable wait (minutes, counted from when you click Send) and a **Send reminder now** button per open invitation. The dashboard refreshes every 60 s while open, and each refresh runs the no-reply check. **There is no background job:** Vercel Hobby cron jobs run at most once a day, with timing up to 59 minutes off ([Vercel docs](https://vercel.com/docs/cron-jobs/usage-and-pricing)), so the check runs whenever the dashboard (or `GET /api/batches/:id`) is opened.
+- **Reply tester:** choose an invitation, paste a creator's reply, and see the decision, the reason and any new email. It uses the real OpenAI classifier; if OpenAI fails, nothing changes and the reply is listed for **Retry**. It only works in **test mode** or on **SIMULATED** uploads, so pasted text can never email a real creator; in live mode real replies arrive by email.
+- **Reminders:** each upload has two adjustable waits (minutes or hours): before the one reminder, and after it before NO_RESPONSE. Both count from when our email was actually sent. **Send reminder now** sends the reminder at once for an open invitation.
 - **Simulation mode:** **Run SIMULATED demo** creates a *separate* batch with 6 sample creators (campaign and fees taken from the brief's template row) and sample replies: agree within max, ask above max then accept, ask above max twice, "yes, but exclusivity", unclear twice, and silence. They run through the same core rules. Sample replies carry fixed labels, so the run doesn't depend on OpenAI. Emails are only marked "sent (SIMULATED)" and are never delivered; Send is refused for simulated batches. Every screen shows SIMULATED.
 - **Timeline:** each invitation's row expands to show every reply, decision (with its reason) and email, in order.
 - **Results:** once everything is settled, **Copy** or **Download .txt** gives the exact summary lines (`INV-001 | CONFIRMED | 12000`). The same text is in the JSON as `results.text`.
@@ -121,8 +115,8 @@ The professor asked for real emails: creators in the uploaded sheet are emailed 
   "ok": true,
   "batch": { "id": "…", "file_name": "template.xlsx", "valid": true, "mode": "real", "uploaded_at": "…" },
   "errors": [],
-  "statuses": [{ "invite_id": "INV-001", "creator_name": "Riya Kapoor", "status": "AWAITING_REPLY", "status_text": "Email drafted; waiting for you to click Send.", "agreed_fee": null }],
-  "drafts": [{ "id": "…", "invite_id": "INV-001", "kind": "offer", "to": "riya.kapoor@example.com", "subject": "[INV-001] Collaboration offer", "body": "…", "state": "Draft" }],
+  "statuses": [{ "invite_id": "INV-001", "creator_name": "Riya Kapoor", "status": "AWAITING_REPLY", "status_text": "Email not sent yet: it goes out automatically unless test mode holds it or sending is paused.", "agreed_fee": null }],
+  "drafts": [{ "id": "…", "invite_id": "INV-001", "kind": "offer", "to": "riya.kapoor@example.com", "subject": "[INV-001] Collaboration offer", "body": "…", "state": "Sent" }],
   "summary": null,
   "events": []
 }
@@ -135,7 +129,7 @@ Other endpoints: `GET /api/batches`, `GET /api/batches/:id` (same shape, plus `s
 
 ## Assumptions
 - **JSON endpoint:** the grader may read the screen or an HTTP response, so both exist (see HTTP API).
-- **Human send:** nothing is sent automatically; every email waits for a person to click Send, and is delivered to `TEST_EMAIL` only, never the real address (exam safety).
+- **Automatic sending:** the professor asked for real emails and automatic replies, so emails go out through Gmail without a click. Safety: test mode by default (only `TEST_ALLOWLIST` addresses), **Pause all sending**, and live mode only after the owner says "go live".
 - **Simulation:** sample creators and replies, clearly marked SIMULATED, kept in separate batches and never delivered.
 
 ## Decisions where the brief is silent
@@ -151,11 +145,12 @@ Other endpoints: `GET /api/batches`, `GET /api/batches/:id` (same shape, plus `s
 - A creator who asks not to be emailed again gets no more emails (on any of their invitations) and shows as DECLINED.
 - Only the email body is editable; subjects keep the required formats.
 - The summary body contains only the result lines.
-- Default reminder wait is 24 hours (1440 minutes), adjustable per upload. This default is our choice; the brief gives no number.
+- Waits start at 45 minutes (reminder) and 60 minutes (no reply after the reminder), adjustable per upload. These are our starting values; the brief gives no reminder time, only that the owner expects the summary within two hours.
+- **The 2-hour expectation (from the brief) is met when creators reply promptly or not at all, but it is not guaranteed.** The reply clock always counts from our latest email, so a late reply restarts it. Example (tested in `tests/managers-and-timing.test.ts`): offer at 0 min; the creator asks for 20k at 100 min → our revised offer at max goes out; reminder 45 min after that; NO_RESPONSE 60 min after the reminder ≈ **205 min** before that invitation settles and the summary goes. By decision there is **no rule that closes invitations at 2 hours**. Shorter waits on the dashboard bring the total down.
 
 ## Run locally
 ```bash
-cp .env.example .env    # fill in DATABASE_URL, OPENAI_API_KEY, RESEND_API_KEY, TEST_EMAIL
+cp .env.example .env    # fill in DATABASE_URL, OPENAI_API_KEY, the Google and secret values, TEST_ALLOWLIST
 npm install
 npm run db:migrate      # safe to run again
 npm test
@@ -178,4 +173,4 @@ npm run dev
 | `CRON_SECRET` | Secret the timer sends as `Authorization: Bearer …` to `/api/cron/tick`. |
 
 ## Stack
-Next.js (App Router) on Vercel, Neon Postgres, OpenAI, Resend, Vitest.
+Next.js (App Router) on Vercel, Neon Postgres, OpenAI, Gmail API (OAuth), cron-job.org timer, Vitest. (Resend was used before Gmail automation.)
