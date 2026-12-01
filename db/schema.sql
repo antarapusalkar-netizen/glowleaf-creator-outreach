@@ -105,3 +105,17 @@ ALTER TABLE emails ADD COLUMN IF NOT EXISTS sending_at timestamptz;
 ALTER TABLE emails ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0;
 ALTER TABLE emails ADD COLUMN IF NOT EXISTS delivered_to text;
 ALTER TABLE emails ADD COLUMN IF NOT EXISTS edited_at timestamptz;
+
+-- Gmail step 1: the one connected Gmail account (refresh token encrypted with GMAIL_TOKEN_KEY) and one-time sign-in states.
+CREATE TABLE IF NOT EXISTS gmail_account (
+  id                 integer PRIMARY KEY CHECK (id = 1),
+  email              text NOT NULL,
+  refresh_token_enc  text NOT NULL,
+  connected_at       timestamptz NOT NULL DEFAULT now(),
+  last_ok_at         timestamptz,
+  last_error         text
+);
+CREATE TABLE IF NOT EXISTS oauth_states (
+  state_hash  text PRIMARY KEY,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);

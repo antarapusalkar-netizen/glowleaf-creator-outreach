@@ -98,6 +98,9 @@ One page ([`src/app/Dashboard.tsx`](src/app/Dashboard.tsx)): upload button → p
 - **Results:** once everything is settled, **Copy** or **Download .txt** gives the exact summary lines (`INV-001 | CONFIRMED | 12000`). The same text is in the JSON as `results.text`.
 - The before/after panel was skipped, as decided.
 
+## Gmail connection (in progress)
+The professor asked for real emails: the app will send through Gmail and read creators' replies automatically (see CLAUDE.md, "Gmail automation"). **Step 1 (done):** the dashboard's Gmail card connects one Gmail account. You type the admin key, sign in with Google, and allow **send** and **read**. The long-lived token is stored **encrypted** in the database and is never shown or sent to the browser. **Test connection** asks Gmail live. If the connection expires or is revoked, the card says so and **Reconnect Gmail** fixes it. Scopes: `gmail.send` and `gmail.readonly`. `gmail.readonly` technically allows reading the whole mailbox; the app's code will only open threads it created. Sending, reading replies and the timer are the next steps.
+
 ## HTTP API
 > **Assumption:** it is not known whether the grader reads the screen or an HTTP response, so the upload is also a plain endpoint returning JSON.
 
@@ -155,6 +158,9 @@ npm run dev
 | `RESEND_API_KEY` | Delivering a draft when a human clicks Send. |
 | `TEST_EMAIL` | Address that receives every sent email. With Resend's test sender it must be your Resend account's email. |
 | `RESEND_FROM` | Optional. Sender address on a domain verified in Resend; defaults to `onboarding@resend.dev`. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth client (Web application) for the Gmail account that sends and reads. |
+| `GMAIL_TOKEN_KEY` | 32 random bytes (base64) used to encrypt the Gmail refresh token in the database. |
+| `ADMIN_SECRET` | Required to click **Connect Gmail** (the app has no login). |
 
 ## Stack
 Next.js (App Router) on Vercel, Neon Postgres, OpenAI, Resend, Vitest.

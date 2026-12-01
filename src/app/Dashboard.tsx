@@ -326,6 +326,7 @@ export default function Dashboard() {
 
             {/* Right panel: demo, results, summary */}
             <aside className="flex flex-col gap-6 xl:col-start-2 xl:row-span-2 xl:row-start-1" aria-label="Demo, results and summary">
+              <GmailCard onMessage={(tone, text) => setNotice({ tone, text })} />
               <section className="anim-rise rounded-3xl bg-lav-200/70 p-5" style={delay(1)}>
                 <h2 className="text-base font-bold text-lav-900">Try a full run</h2>
                 <p className="mt-1 text-sm text-lav-800/80">Sample creators and sample replies, kept separate from real uploads. No email is delivered.</p>
@@ -498,6 +499,109 @@ export default function Dashboard() {
         </div>
       </div>
     </div>
+  );
+}
+
+type GmailStatus = {
+  ok: boolean;
+  message?: string;
+  configured?: boolean;
+  connected?: boolean;
+  email?: string;
+  connected_at?: string;
+  last_ok_at?: string | null;
+  last_error?: string | null;
+  live_check?: { ok: boolean; message: string } | null;
+};
+
+/** Gmail connection (step 1). The admin key is typed each time and never stored in the browser. */
+function GmailCard({ onMessage }: { onMessage: (tone: "ok" | "error", text: string) => void }) {
+  const [status, setStatus] = useState<GmailStatus | null>(null);
+  const [adminKey, setAdminKey] = useState("");
+  const [working, setWorking] = useState<"" | "connect" | "check">("");
+
+  const load = useCallback(async (check = false) => {
+    const r = await call<GmailStatus>(`/api/google/status${check ? "?check=1" : ""}`);
+    setStatus(r);
+    return r;
+  }, []);
+
+  useEffect(() => {
+    // Back from Google: show the result once, then clean the address bar.
+    const p = new URLSearchParams(window.location.search);
+    const g = p.get("gmail");
+    if (g === "connected") onMessage("ok", `Gmail connected as ${p.get("email") ?? "your account"}.`);
+    if (g === "error") onMessage("error", `Gmail was not connected: ${p.get("reason") ?? "unknown reason"}`);
+    if (g) window.history.replaceState(null, "", window.location.pathname);
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [load]);
+
+  async function connect() {
+    setWorking("connect");
+    const r = await call<{ url?: string }>("/api/google/connect", jsonInit("POST", { adminKey }));
+    if (r.ok && r.url) {
+      window.location.href = r.url; // go to Google's consent screen
+      return;
+    }
+    setWorking("");
+    onMessage("error", r.message ?? "Could not start the Gmail connection.");
+  }
+
+  async function check() {
+    setWorking("check");
+    const r = await load(true);
+    setWorking("");
+    if (r.live_check) onMessage(r.live_check.ok ? "ok" : "error", r.live_check.message);
+    else if (!r.ok) onMessage("error", r.message ?? "Could not check Gmail.");
+  }
+
+  const connected = !!status?.connected;
+  return (
+    <section className="anim-rise rounded-3xl bg-white p-5 shadow-sm ring-1 ring-lav-200" data-testid="gmail-card">
+      <h2 className="text-base font-bold text-lav-900">Gmail</h2>
+      {!status ? (
+        <p className="mt-1 text-sm text-stone-500">
+          <Spinner /> Checking…
+        </p>
+      ) : connected ? (
+        <div className="mt-1 space-y-1 text-sm">
+          <p className="text-emerald-700">
+            Connected as <b className="break-all">{status.email}</b>
+          </p>
+          <p className="text-xs text-stone-500">Connected {fmtTime(status.connected_at!)}</p>
+          {status.last_error && <p className="rounded-lg bg-rose-50 px-2 py-1 text-rose-800">{status.last_error}</p>}
+        </div>
+      ) : (
+        <p className="mt-1 text-sm text-stone-500">
+          {status.ok ? "Not connected yet." : status.message}
+          {status.ok && status.configured === false && " The server is missing Google settings (see README)."}
+        </p>
+      )}
+      <div className="mt-3 flex flex-col gap-2">
+        <input
+          type="password"
+          value={adminKey}
+          onChange={(e) => setAdminKey(e.target.value)}
+          placeholder="Admin key"
+          aria-label="Admin key"
+          autoComplete="off"
+          className="rounded-xl border border-lav-200 px-3 py-2 text-sm"
+        />
+        <div className="flex gap-2">
+          <button onClick={connect} disabled={!adminKey || !!working} className={`${BTN_PRIMARY} flex-1`}>
+            {working === "connect" && <Spinner />}
+            {connected ? "Reconnect Gmail" : "Connect Gmail"}
+          </button>
+          {connected && (
+            <button onClick={check} disabled={!!working} className={BTN_SECONDARY}>
+              {working === "check" && <Spinner />}
+              Test connection
+            </button>
+          )}
+        </div>
+      </div>
+    </section>
   );
 }
 

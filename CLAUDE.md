@@ -3,7 +3,7 @@
 This is an exam, graded by an automated script plus AI. **Do not invent data, features, APIs or numbers.** If something is unclear, ask the user before building it. Build in the phases at the end; after each phase, explain in simple language what changed and stop for the user's OK. **Never claim something works unless it has actually been tested.**
 
 ## CONTEXT
-Glowleaf is a Mumbai skincare brand running ~4 influencer campaigns a month, each needing 12-15 micro-creators. Today the brand manager emails creators one by one; locking a campaign takes ~9 days and ~1 in 4 deals closes above the approved rate. The owner wants deals closed in a day without the manager being the bottleneck on every fee. The manager uploads the creator list for a campaign and hears back once, with every creator confirmed or clearly accounted for.
+Glowleaf is a Mumbai skincare brand running ~4 influencer campaigns a month, each needing 12-15 micro-creators. Today the brand manager emails creators one by one; locking a campaign takes ~9 days and ~1 in 4 deals closes above the approved rate. The owner wants deals closed in a day without the manager being the bottleneck on every fee. The manager uploads the creator list for a campaign and hears back once, with every creator confirmed or clearly accounted for. **The owner expects the summary within two hours of upload** (stated in the original brief; it is an expectation, not a rule — do NOT add a rule that closes invitations at 2 hours).
 
 ## HOW IT WILL BE GRADED (design for this)
 A script uploads ONLY an Excel file to the live app and checks what the app/dashboard shows. Marks: link opens with no login (10), case tests pass (20), output correct and in the brief's format (15), exceptions handled without crashing (15), demo video (20), public GitHub repo (10), Vercel deployment matching the repo (10). **The app must never crash on bad input.**
@@ -33,7 +33,18 @@ If a sheet is missing, an invitation names a creator_id not in Creators, a creat
 - Creator asks not to be emailed again: never draft another email to them (shown as DECLINED in the summary; user's suggestion, the brief is silent).
 - OpenAI only classifies a reply (agree / counter with a fee / decline / exclusivity or ad-rights request / unclear / unsubscribe) and extracts any fee. Plain code makes every decision.
 
-## HUMAN-IN-THE-LOOP EMAIL (user's decision for this exam)
+## GMAIL AUTOMATION (decided 2026-12-01; REPLACES the human-in-the-loop section below)
+The professor asked for real emails: the Excel will contain REAL MESA addresses; the app must email those creators through **Gmail (OAuth)**, read their email replies, and respond **automatically** under the same fee and reply rules (one clarification, one reminder, escalations to the manager_email, one summary). Resend is no longer used for real emails (no domain).
+- **Sending is automatic** (user's decision). Keep a **"Pause all sending"** switch (everything queues while paused) and a **test mode** that only sends to addresses in `TEST_ALLOWLIST` (others are held). Live mode sends to the real addresses in the sheet.
+- **Reply tester** only works in test mode and on SIMULATED uploads, so pasted text can never trigger email to a real creator. Simulation mode is unchanged and never sends.
+- **Account:** try the MESA Workspace Gmail first (Internal audience); fall back to a personal Gmail (External, Testing → 7-day refresh token).
+- **Scopes:** `gmail.send` + `gmail.readonly`. `gmail.readonly` technically allows reading the whole mailbox; the CODE must only ever open threads the app created (thread IDs saved when sending), never search or list the inbox. Subject fallback: PENDING the user's YES/NO.
+- **Timer:** an outside timer (cron-job.org) calls a protected endpoint every 5 minutes; the Vercel daily cron stays as a backup; opening the dashboard also runs a check; the dashboard shows "last check: X minutes ago".
+- **Waits:** two adjustable settings per upload, in minutes or hours: reminder wait (starting value 45 min) and no-reply wait after the reminder (starting value 60 min). Starting values only; the user will change them after hearing from the professor. Never hardcode 24 hours.
+- **Build order, stop after each step for the user's OK:** (1) Gmail connection, (2) sending, (3) reading replies, (4) timer and waits, (5) tests. Testing order: automated tests with a fake Gmail (quoted text, auto-replies, bounces, duplicate messages, "12k", above-max, exclusivity, unclear, "please don't email me again"), then a real test with only 2–3 of the user's own addresses in test mode, then live. Step 1 starts only after the user confirms the Google setup is done.
+- OAuth client ID/secret live in Vercel env vars; the refresh token is stored encrypted in the database (key only in Vercel env). Never in the repo.
+
+## HUMAN-IN-THE-LOOP EMAIL (original exam decision — superseded by GMAIL AUTOMATION above)
 No email is sent automatically. Every email the system would send appears on the dashboard as a DRAFT showing: To (the real address from the sheet), subject, body, and the invitation it belongs to. Under each draft: "Send" and "Edit" buttons. A "Send all" button is also allowed (user's addition for 12-15 creators). Only when a human clicks Send is the email delivered, via Resend, to the TEST_EMAIL env address (the user's own address), because this is an exam. Show clearly "Delivered to test inbox, would go to <real address>". Mark each draft as Draft / Sent / Failed. A failed send must never crash the app; the draft stays visible and can be retried.
 
 ## EMAIL FORMATS
