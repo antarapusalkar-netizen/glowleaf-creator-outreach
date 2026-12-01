@@ -77,7 +77,7 @@ Code: [`src/lib/emails.ts`](src/lib/emails.ts). Creator emails all start with th
 ## Dashboard
 One page ([`src/app/Dashboard.tsx`](src/app/Dashboard.tsx)): upload button → plain-language file errors (sheet, row, problem) → progress and status board (one row per invitation, plain English) → the summary draft once everything is settled → every draft email with **To** (real address), subject and body, plus **Send** and **Edit**, and a **Send all** button. Each draft shows **Draft / Sent / Failed**. Every upload is kept; older uploads can be picked from the "Upload" menu.
 
-## Sending (human in the loop)
+## Sending (original human-in-the-loop design, replaced by Gmail automation above)
 - Nothing is sent automatically. **Send** delivers through Resend to `TEST_EMAIL` only, and the card shows "Delivered to test inbox, would go to &lt;real address&gt;".
 - **Edit** saves the new body; that saved text is exactly what Send delivers. Subjects are not editable, so the required subject formats can't be broken. Sent emails can't be edited.
 - **Safe to click twice:** Send claims the email in the database first, so overlapping clicks deliver one email (tested with 3 at once).
@@ -98,10 +98,21 @@ One page ([`src/app/Dashboard.tsx`](src/app/Dashboard.tsx)): upload button → p
 - **Results:** once everything is settled, **Copy** or **Download .txt** gives the exact summary lines (`INV-001 | CONFIRMED | 12000`). The same text is in the JSON as `results.text`.
 - The before/after panel was skipped, as decided.
 
-## Gmail connection (in progress)
-The professor asked for real emails: the app will send through Gmail and read creators' replies automatically (see CLAUDE.md, "Gmail automation"). **Step 1 (done):** the dashboard's Gmail card connects one Gmail account. You type the admin key, sign in with Google, and allow **send** and **read**. The long-lived token is stored **encrypted** in the database and is never shown or sent to the browser. **Test connection** asks Gmail live. If the connection expires or is revoked, the card says so and **Reconnect Gmail** fixes it. Scopes: `gmail.send` and `gmail.readonly`. `gmail.readonly` technically allows reading the whole mailbox; the app's code will only open threads it created. Sending, reading replies and the timer are the next steps.
+## Gmail automation (real emails)
+The professor asked for real emails: creators in the uploaded sheet are emailed through **Gmail**, their email replies are read, and the app answers **automatically** by the same rules (fee rules, one clarification, one reminder, escalations to the manager, one summary). This replaces the earlier "click Send, deliver to TEST_EMAIL" design (see CLAUDE.md).
 
-## HTTP API
+**Safety (in this order):** SIMULATED uploads never send → a creator who asked not to be emailed is never emailed → **Pause all sending** holds everything (admin key) → **test mode (default)** only emails addresses on `TEST_ALLOWLIST`; everything else is **Held**. Live mode needs `SEND_MODE=live`, set only after the owner says "go live". Uploads made before the automation existed are never sent.
+
+**How it runs**
+1. **Connect Gmail** once on the dashboard (admin key → Google sign-in → allow send + read). The token is stored encrypted.
+2. **Upload**: offers are sent straight away (subject `[INV-xxx] Collaboration offer`).
+3. **The check** runs every 5 minutes (outside timer, cron-job.org → `/api/cron/tick` with `CRON_SECRET`), once a day by Vercel cron as a backup, and whenever the dashboard is open (at most once a minute). Each check: reads new replies → applies the rules → reminders / NO_RESPONSE by the two waits → sends everything waiting, including the one summary.
+4. **Reading replies**: the app only opens Gmail threads it created, plus one narrow search per open invitation for the exact `[INV-xxx]` in the subject from the creator's exact address (re-checked in code; near misses are never opened; only the newest upload of the same invite + creator uses it). It never lists or browses the inbox. Quoted text and signatures are removed before OpenAI sees a reply. The app's own messages, auto-replies (out of office) and bounces are ignored; messages from anyone else in a creator conversation are shown under **Unmatched**. Every Gmail message is handled once.
+5. **Waits** (per upload, minutes or hours): reminder after **45 min** without a reply, then NO_RESPONSE **60 min** after the reminder. These are starting values, adjustable on the dashboard. The clock starts when our email is actually sent; with a 5-minute check, each wait can end up to 5 minutes late. The brief expects the summary within two hours of upload; with these values a silent creator settles in about 1 h 45 min to 1 h 55 min. There is no rule that closes invitations at 2 hours.
+
+**What the Gmail permission allows vs what the app does:** `gmail.send` + `gmail.readonly`. `gmail.readonly` technically allows reading the whole mailbox; the code only opens its own threads, the message IDs and From/Subject/Date of the narrow search results, and the full text of exact matches only.
+
+## HTTP API## HTTP API
 > **Assumption:** it is not known whether the grader reads the screen or an HTTP response, so the upload is also a plain endpoint returning JSON.
 
 `POST /api/upload`: send the Excel file as `multipart/form-data` (any field name; the first file is used) or as the raw request body. Returns **200** with:
@@ -117,6 +128,8 @@ The professor asked for real emails: the app will send through Gmail and read cr
 }
 ```
 A rejected file also returns 200, with `"ok": false`, `errors: [{ "sheet", "row", "column", "problem" }]`, and no statuses or drafts. No file attached → 400; file over 4 MB → 413; database unreachable → 503; all as JSON with a `message`.
+
+Automation endpoints: `GET /api/google/status`, `POST /api/google/connect` `{adminKey}`, `GET /api/sending`, `POST /api/sending` `{adminKey, paused}`, `POST /api/check` (dashboard), `GET|POST /api/cron/tick` (timer, needs `CRON_SECRET`). `PATCH /api/batches/:id` takes `{ reminder_wait_minutes, no_reply_wait_minutes }`.
 
 Other endpoints: `GET /api/batches`, `GET /api/batches/:id` (same shape, plus `simulated`, `results`, `timeline`, `failed_replies`), `PATCH /api/batches/:id` with `{ "reminder_wait_minutes": 60 }`, `POST /api/batches/:id/remind` with `{ "inviteId": "INV-001" }`, `POST /api/emails/:id/send`, `PATCH /api/emails/:id` with `{ "body": "…" }`, `POST /api/batches/:id/send-all`, `POST /api/replies` with `{ "batchId", "inviteId", "body" }`, `POST /api/replies/:id/retry`, `POST /api/simulate`.
 
@@ -155,12 +168,14 @@ npm run dev
 | `DATABASE_URL` | Neon Postgres. All state is stored here. |
 | `OPENAI_API_KEY` | Classifying replies and extracting a fee. Nothing else. |
 | `OPENAI_MODEL` | Optional. Model for classification; defaults to `gpt-4o-mini`. |
-| `RESEND_API_KEY` | Delivering a draft when a human clicks Send. |
-| `TEST_EMAIL` | Address that receives every sent email. With Resend's test sender it must be your Resend account's email. |
-| `RESEND_FROM` | Optional. Sender address on a domain verified in Resend; defaults to `onboarding@resend.dev`. |
+| `RESEND_API_KEY` | Legacy (Resend era). No longer used for sending. |
+| `TEST_EMAIL`, `RESEND_FROM` | Legacy (Resend era). No longer used for sending. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth client (Web application) for the Gmail account that sends and reads. |
 | `GMAIL_TOKEN_KEY` | 32 random bytes (base64) used to encrypt the Gmail refresh token in the database. |
-| `ADMIN_SECRET` | Required to click **Connect Gmail** (the app has no login). |
+| `ADMIN_SECRET` | Required to click **Connect Gmail** and **Pause/Resume sending** (the app has no login). |
+| `TEST_ALLOWLIST` | Test mode: the only addresses that get real email (comma-separated). Everything else is Held. |
+| `SEND_MODE` | Empty = test mode (default). `live` only after the owner says "go live". |
+| `CRON_SECRET` | Secret the timer sends as `Authorization: Bearer …` to `/api/cron/tick`. |
 
 ## Stack
 Next.js (App Router) on Vercel, Neon Postgres, OpenAI, Resend, Vitest.
