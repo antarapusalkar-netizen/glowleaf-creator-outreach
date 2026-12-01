@@ -40,6 +40,7 @@ type View = {
   results: { ready: boolean; text: string | null };
   timeline: Record<string, TimelineEntry[]>;
   failed_replies: { id: string; invite_id: string; body: string; error: string }[];
+  automation?: { mode: "test" | "live"; paused: boolean };
   unmatched?: { gmail_message_id: string; invite_id: string; from: string; subject: string | null; snippet: string | null; seen_at: string }[];
 };
 type BatchItem = { id: string; file_name: string; uploaded_at: string; mode: string; valid: boolean };
@@ -193,7 +194,12 @@ export default function Dashboard() {
       loadBatches();
       setNotice(
         r.ok
-          ? { tone: "ok", text: `File checked. ${r.statuses.length} invitation(s), ${r.drafts.length} offer email(s) drafted. Nothing is sent until you click Send.` }
+          ? {
+              tone: "ok",
+              text: `File checked. ${r.statuses.length} invitation(s): ${r.drafts.filter((d) => d.state === "Sent").length} offer(s) sent, ${
+                r.drafts.filter((d) => d.state === "Held").length
+              } held by test mode, ${r.drafts.filter((d) => d.state === "Draft" || d.state === "Failed").length} waiting (paused or retrying).`,
+            }
           : { tone: "error", text: "We couldn't use this file, so no emails were drafted. See the problems below." },
       );
     } else {
@@ -314,7 +320,7 @@ export default function Dashboard() {
               <BannerArt />
               <div className="relative max-w-xl xl:max-w-[60%]">
                 <h2 className="text-3xl font-extrabold tracking-tight text-lav-900 sm:text-4xl">Creator outreach</h2>
-                <p className="mt-2 text-lav-700">Upload the creator list. Every email is drafted here and only goes out when you click Send.</p>
+                <p className="mt-2 text-lav-700">Upload the creator list. Offers go out automatically through Gmail, and creators&apos; replies are read and answered by the rules.</p>
                 <input
                   ref={fileRef}
                   type="file"
@@ -336,8 +342,9 @@ export default function Dashboard() {
                   deliverables, post_deadline, manager_email).
                 </p>
                 <p className="mt-3 rounded-xl bg-white px-3 py-2 text-sm text-stone-600" data-testid="how-to">
-                  <b className="text-stone-800">How to try this:</b> upload the Excel template (Creators + Invitations sheets) to get an offer draft for every
-                  invitation, or click <b>Run SIMULATED demo</b> to see a full run with sample replies. No email goes out until you click Send.
+                  <b className="text-stone-800">How to try this:</b> upload the Excel template (Creators + Invitations sheets) and every creator is emailed
+                  automatically, or click <b>Run SIMULATED demo</b> to see a full run with sample replies (nothing is sent). Test mode only emails
+                  allowlisted addresses and holds the rest; <b>Pause all sending</b> stops everything.
                 </p>
               </div>
             </section>
@@ -496,8 +503,13 @@ export default function Dashboard() {
                         </section>
                       )}
 
-                      {/* Reply tester (real uploads only) */}
-                      {!sim && (
+                      {/* Reply tester: test mode or SIMULATED uploads only (the server enforces this too) */}
+                      {!sim && view.automation?.mode === "live" && (
+                        <p id="reply-tester" className="card px-6 py-4 text-sm text-stone-500">
+                          The Reply tester is off in live mode: real creators&apos; email replies are read automatically.
+                        </p>
+                      )}
+                      {(sim || view.automation?.mode !== "live") && (
                         <ReplyTester
                           key={view.batch.id}
                           view={view}

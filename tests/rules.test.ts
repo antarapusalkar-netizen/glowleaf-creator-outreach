@@ -214,7 +214,7 @@ describe("no reply: one reminder, then NO_RESPONSE", () => {
 
 describe("plain-English status", () => {
   it("describes each state", () => {
-    expect(describeStatus(fresh(), true)).toBe("Email drafted; waiting for you to click Send.");
+    expect(describeStatus(fresh(), true)).toBe("Email not sent yet: it goes out automatically unless test mode holds it or sending is paused.");
     expect(describeStatus(fresh(), false)).toBe("Offer of Rs 10,000 sent; waiting for reply.");
     expect(describeStatus({ ...fresh(), status: "CONFIRMED", agreed_fee: 12000 }, false)).toBe("Confirmed at Rs 12,000.");
   });

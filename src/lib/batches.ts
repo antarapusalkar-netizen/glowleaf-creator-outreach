@@ -74,7 +74,7 @@ export async function ensureOfferDrafts(batchId: string) {
     if (inserted.length > 0) {
       created++;
       await sql`INSERT INTO events (batch_id, invite_id, kind, message)
-                VALUES (${batchId}, ${r.invite_id}, 'offer_drafted', ${`Offer drafted at standard fee Rs ${inr(r.standard_fee)}. Waiting for you to click Send.`})`;
+                VALUES (${batchId}, ${r.invite_id}, 'offer_drafted', ${`Offer drafted at standard fee Rs ${inr(r.standard_fee)}; it is sent automatically (test mode and Pause apply).`})`;
     }
   }
   return created;

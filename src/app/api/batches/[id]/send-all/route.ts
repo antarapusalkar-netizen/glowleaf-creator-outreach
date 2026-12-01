@@ -1,4 +1,4 @@
-// POST /api/batches/:id/send-all — the "Send all" button (a person clicks it; nothing is automatic).
+// POST /api/batches/:id/send-all — "Send all": send everything waiting for this upload now (sending is automatic anyway; Pause and test mode apply).
 import { json, safe } from "@/lib/api";
 import { isUuid } from "@/lib/ids";
 import { sendAll } from "@/lib/send";

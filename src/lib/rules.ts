@@ -155,7 +155,7 @@ function askOnceOrNo(s: InvitationState, what: string): Decision {
 // ---------- silence (no reply) ----------
 /**
  * waitingSince = when our latest email to the creator was actually sent (null if not sent yet:
- * the clock only runs once a human has sent it). force = the "Send reminder now" button.
+ * the clock only runs once it has actually been sent). force = the "Send reminder now" button.
  */
 /** "45 minutes", "2 hours", "1 hour 30 minutes" */
 export function formatWait(minutes: number): string {
@@ -210,7 +210,7 @@ export function describe(s: InvitationState, emailWaitingToBeSent: boolean): str
     case "ESCALATED":
       return "Needs the manager's decision (asked for terms outside the brief).";
   }
-  if (emailWaitingToBeSent) return "Email drafted; waiting for you to click Send.";
+  if (emailWaitingToBeSent) return "Email not sent yet: it goes out automatically unless test mode holds it or sending is paused.";
   if (s.clarification_asked) return "Asked the creator to clarify; waiting for reply.";
   if (s.max_fee_offered) return `Offered our max of Rs ${inr(s.max_fee)}; waiting for reply.`;
   if (s.reminder_sent) return "Reminder sent; waiting for reply.";
