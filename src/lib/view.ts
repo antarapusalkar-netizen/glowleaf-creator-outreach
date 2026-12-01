@@ -137,6 +137,7 @@ export async function batchView(batchId: string) {
       mode: batch.mode as string,
       valid: batch.is_valid as boolean,
       reminder_wait_minutes: batch.reminder_wait_minutes as number,
+      no_reply_wait_minutes: batch.no_reply_wait_minutes as number,
       all_settled_at: batch.all_settled_at,
     },
     errors: batch.errors as { sheet: string; row: number | null; column: string | null; problem: string }[],

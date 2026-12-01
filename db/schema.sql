@@ -159,3 +159,7 @@ CREATE TABLE IF NOT EXISTS gmail_messages (
 );
 CREATE INDEX IF NOT EXISTS gmail_messages_batch_idx ON gmail_messages (batch_id, outcome);
 ALTER TABLE invitations ADD COLUMN IF NOT EXISTS delivery_problem text;
+
+-- Gmail step 4: two adjustable waits per upload (starting values 45 min before the reminder, 60 min after it).
+ALTER TABLE batches ADD COLUMN IF NOT EXISTS no_reply_wait_minutes integer NOT NULL DEFAULT 60;
+ALTER TABLE batches ALTER COLUMN reminder_wait_minutes SET DEFAULT 45;

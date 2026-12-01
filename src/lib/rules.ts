@@ -157,32 +157,43 @@ function askOnceOrNo(s: InvitationState, what: string): Decision {
  * waitingSince = when our latest email to the creator was actually sent (null if not sent yet:
  * the clock only runs once a human has sent it). force = the "Send reminder now" button.
  */
+/** "45 minutes", "2 hours", "1 hour 30 minutes" */
+export function formatWait(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  const part = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  if (h && m) return `${part(h, "hour")} ${part(m, "minute")}`;
+  return h ? part(h, "hour") : part(m, "minute");
+}
+
 export function decideSilence(
   s: InvitationState,
-  opts: { waitingSince: Date | null; now: Date; waitMinutes: number; force?: boolean },
+  opts: { waitingSince: Date | null; now: Date; reminderWaitMinutes: number; noReplyWaitMinutes: number; force?: boolean },
 ): Decision {
   const same = (reason: string): Decision => ({ next: s, email: null, reason, changed: false });
   if (isSettled(s.status)) return same(`Already settled as ${s.status}.`);
   if (!opts.waitingSince) return same("Our last email has not been sent yet, so the reply clock has not started.");
 
+  // Two adjustable waits: before the one reminder, and after it (before NO_RESPONSE).
+  const wait = s.reminder_sent ? opts.noReplyWaitMinutes : opts.reminderWaitMinutes;
   const waited = (opts.now.getTime() - opts.waitingSince.getTime()) / 60000;
-  const due = opts.force || waited >= opts.waitMinutes;
-  if (!due) return same(`Waiting for a reply (${Math.floor(waited)} of ${opts.waitMinutes} minutes).`);
+  const due = opts.force || waited >= wait;
+  if (!due) return same(`Waiting for a reply (${Math.floor(waited)} of ${wait} minutes).`);
 
   if (!s.reminder_sent && !s.unsubscribed) {
     return {
       next: { ...s, reminder_sent: true },
       email: { kind: "reminder" },
-      reason: opts.force ? "Manager clicked Send reminder now; one reminder drafted." : `No reply after ${opts.waitMinutes} minutes, so one reminder drafted.`,
+      reason: opts.force ? "Manager clicked Send reminder now; one reminder drafted." : `No reply after ${formatWait(opts.reminderWaitMinutes)}, so one reminder drafted.`,
       changed: true,
     };
   }
   // "Send reminder now" never skips the waiting period after the one reminder.
-  if (opts.force && waited < opts.waitMinutes) return same("The one reminder was already used; waiting before marking no response.");
+  if (opts.force && waited < wait) return same("The one reminder was already used; waiting before marking no response.");
   return {
     next: { ...s, status: "NO_RESPONSE" },
     email: null,
-    reason: "Still no reply after the one reminder, so marked NO_RESPONSE; will not contact again.",
+    reason: `Still no reply ${formatWait(opts.noReplyWaitMinutes)} after the one reminder, so marked NO_RESPONSE; will not contact again.`,
     changed: true,
   };
 }

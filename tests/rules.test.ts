@@ -150,7 +150,7 @@ describe("reply rules", () => {
     const d = decideReply(fresh(), reply("unsubscribe"));
     expect(d.next).toMatchObject({ status: "DECLINED", unsubscribed: true });
     expect(d.email).toBeNull();
-    const later = decideSilence(d.next, { waitingSince: new Date(0), now: new Date(), waitMinutes: 1, force: true });
+    const later = decideSilence(d.next, { waitingSince: new Date(0), now: new Date(), reminderWaitMinutes: 1, noReplyWaitMinutes: 1, force: true });
     expect(later.email).toBeNull();
   });
 
@@ -167,33 +167,47 @@ describe("no reply: one reminder, then NO_RESPONSE", () => {
   const mins = (m: number) => new Date(t0.getTime() + m * 60000);
 
   it("clock does not start until the offer is actually sent", () => {
-    const d = decideSilence(fresh(), { waitingSince: null, now: mins(9999), waitMinutes: 60 });
+    const d = decideSilence(fresh(), { waitingSince: null, now: mins(9999), reminderWaitMinutes: 60, noReplyWaitMinutes: 60 });
     expect(d.changed).toBe(false);
   });
 
   it("before the wait time → nothing", () => {
-    expect(decideSilence(fresh(), { waitingSince: t0, now: mins(59), waitMinutes: 60 }).changed).toBe(false);
+    expect(decideSilence(fresh(), { waitingSince: t0, now: mins(59), reminderWaitMinutes: 60, noReplyWaitMinutes: 60 }).changed).toBe(false);
   });
 
   it("after the wait time → one reminder; after another wait → NO_RESPONSE", () => {
-    const r1 = decideSilence(fresh(), { waitingSince: t0, now: mins(60), waitMinutes: 60 });
+    const r1 = decideSilence(fresh(), { waitingSince: t0, now: mins(60), reminderWaitMinutes: 60, noReplyWaitMinutes: 60 });
     expect(r1.email).toEqual({ kind: "reminder" });
     expect(r1.next.status).toBe("AWAITING_REPLY");
-    const r2 = decideSilence(r1.next, { waitingSince: mins(60), now: mins(120), waitMinutes: 60 });
+    const r2 = decideSilence(r1.next, { waitingSince: mins(60), now: mins(120), reminderWaitMinutes: 60, noReplyWaitMinutes: 60 });
     expect(r2.next.status).toBe("NO_RESPONSE");
     expect(r2.email).toBeNull();
   });
 
   it('"Send reminder now" drafts the reminder immediately, but cannot be used twice to skip waiting', () => {
-    const r1 = decideSilence(fresh(), { waitingSince: t0, now: mins(1), waitMinutes: 1440, force: true });
+    const r1 = decideSilence(fresh(), { waitingSince: t0, now: mins(1), reminderWaitMinutes: 1440, noReplyWaitMinutes: 1440, force: true });
     expect(r1.email).toEqual({ kind: "reminder" });
-    const r2 = decideSilence(r1.next, { waitingSince: mins(1), now: mins(2), waitMinutes: 1440, force: true });
+    const r2 = decideSilence(r1.next, { waitingSince: mins(1), now: mins(2), reminderWaitMinutes: 1440, noReplyWaitMinutes: 1440, force: true });
     expect(r2.changed).toBe(false);
   });
 
+  it("the two waits are separate: 45 min before the reminder, then 60 min before NO_RESPONSE", () => {
+    const w = { reminderWaitMinutes: 45, noReplyWaitMinutes: 60 };
+    expect(decideSilence(fresh(), { waitingSince: t0, now: mins(44), ...w }).changed).toBe(false);
+    const r1 = decideSilence(fresh(), { waitingSince: t0, now: mins(45), ...w });
+    expect(r1.email).toEqual({ kind: "reminder" });
+    expect(r1.reason).toBe("No reply after 45 minutes, so one reminder drafted.");
+    // reminder sent at minute 46: NO_RESPONSE only 60 minutes after that, not 45
+    expect(decideSilence(r1.next, { waitingSince: mins(46), now: mins(46 + 45), ...w }).changed).toBe(false);
+    expect(decideSilence(r1.next, { waitingSince: mins(46), now: mins(46 + 59), ...w }).changed).toBe(false);
+    const r2 = decideSilence(r1.next, { waitingSince: mins(46), now: mins(46 + 60), ...w });
+    expect(r2.next.status).toBe("NO_RESPONSE");
+    expect(r2.reason).toBe("Still no reply 1 hour after the one reminder, so marked NO_RESPONSE; will not contact again.");
+  });
+
   it("checking twice never drafts a second reminder", () => {
-    const r1 = decideSilence(fresh(), { waitingSince: t0, now: mins(60), waitMinutes: 60 });
-    const r2 = decideSilence(r1.next, { waitingSince: mins(60), now: mins(61), waitMinutes: 60 });
+    const r1 = decideSilence(fresh(), { waitingSince: t0, now: mins(60), reminderWaitMinutes: 60, noReplyWaitMinutes: 60 });
+    const r2 = decideSilence(r1.next, { waitingSince: mins(60), now: mins(61), reminderWaitMinutes: 60, noReplyWaitMinutes: 60 });
     expect(r2.email).toBeNull();
   });
 });

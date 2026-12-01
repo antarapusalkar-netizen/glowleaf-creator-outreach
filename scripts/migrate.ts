@@ -3,7 +3,10 @@
 import "dotenv/config";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { neon } from "@neondatabase/serverless";
+
+setDefaultAutoSelectFamilyAttemptTimeout(2000); // slow links to the US database (see src/lib/db.ts)
 
 async function main() {
   const url = process.env.DATABASE_URL;

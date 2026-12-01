@@ -32,7 +32,7 @@ type TimelineEntry = { at: string; type: string; text: string };
 type View = {
   ok: boolean;
   simulated: boolean;
-  batch: { id: string; file_name: string; uploaded_at: string; mode: string; valid: boolean; reminder_wait_minutes: number };
+  batch: { id: string; file_name: string; uploaded_at: string; mode: string; valid: boolean; reminder_wait_minutes: number; no_reply_wait_minutes?: number };
   errors: FileError[];
   statuses: StatusRow[];
   drafts: Draft[];
@@ -100,6 +100,10 @@ const jsonInit = (method: string, body: unknown): RequestInit => ({ method, head
 
 const fmtFee = (n: number | null) => (n === null ? "—" : `Rs ${n.toLocaleString("en-IN")}`);
 const fmtTime = (s: string) => new Date(s).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+const ago = (s: string) => {
+  const m = Math.floor((Date.now() - new Date(s).getTime()) / 60000);
+  return m < 1 ? "just now" : m === 1 ? "1 minute ago" : m < 60 ? `${m} minutes ago` : `${Math.floor(m / 60)} h ${m % 60} min ago`;
+};
 const delay = (i: number) => ({ animationDelay: `${Math.min(i, 8) * 50}ms` });
 
 const NAV = [
@@ -154,16 +158,27 @@ export default function Dashboard() {
     });
   }, [loadBatches, loadView]);
 
-  // Live board: refresh every 60 s while the page is visible. Opening a batch also runs the no-reply check.
-  const viewId = view?.batch.id;
-  const viewIsLive = !!view && view.batch.valid && !view.simulated;
+  // Opening the dashboard runs a check (read replies, reminders, send), and again every 60 s while it is open.
+  // The server skips it if the last check is under a minute old. After each check the board reloads.
+  const viewIdRef = useRef<string | null>(null);
+  viewIdRef.current = view?.batch.id ?? null;
+  const [checkTick, setCheckTick] = useState(0);
+  const runCheckNow = useCallback(
+    async (manual = false) => {
+      const r = await call("/api/check", { method: "POST" });
+      setCheckTick((t) => t + 1);
+      if (manual) setNotice({ tone: r.ok ? "ok" : "error", text: r.message ?? (r.ok ? "Checked." : "The check failed.") });
+      if (viewIdRef.current) loadView(viewIdRef.current, true);
+    },
+    [loadView],
+  );
   useEffect(() => {
-    if (!viewId || !viewIsLive) return;
+    runCheckNow();
     const t = setInterval(() => {
-      if (document.visibilityState === "visible") loadView(viewId, true);
+      if (document.visibilityState === "visible") runCheckNow();
     }, 60000);
     return () => clearInterval(t);
-  }, [viewId, viewIsLive, loadView]);
+  }, [runCheckNow]);
 
   async function upload(file: File) {
     setUploading(true);
@@ -330,7 +345,12 @@ export default function Dashboard() {
             {/* Right panel: demo, results, summary */}
             <aside className="flex flex-col gap-6 xl:col-start-2 xl:row-span-2 xl:row-start-1" aria-label="Demo, results and summary">
               <GmailCard onMessage={(tone, text) => setNotice({ tone, text })} />
-              <SendingCard onMessage={(tone, text) => setNotice({ tone, text })} onChanged={() => view && loadView(view.batch.id, true)} />
+              <SendingCard
+                onMessage={(tone, text) => setNotice({ tone, text })}
+                onChanged={() => view && loadView(view.batch.id, true)}
+                refreshKey={checkTick}
+                onCheck={() => runCheckNow(true)}
+              />
               <section className="anim-rise rounded-3xl bg-lav-200/70 p-5" style={delay(1)}>
                 <h2 className="text-base font-bold text-lav-900">Try a full run</h2>
                 <p className="mt-1 text-sm text-lav-800/80">Sample creators and sample replies, kept separate from real uploads. No email is delivered.</p>
@@ -438,7 +458,7 @@ export default function Dashboard() {
                           <p className="mt-3 text-sm text-stone-600">
                             {total - settled === 0 ? "Every invitation is settled." : `${total - settled} invitation(s) still waiting for a reply or a send.`}
                           </p>
-                          {!sim && <ReminderWait view={view} onSaved={(m, ok) => setNotice({ tone: ok ? "ok" : "error", text: m })} />}
+                          {!sim && <Waits view={view} onSaved={(m, ok) => setNotice({ tone: ok ? "ok" : "error", text: m })} />}
                         </section>
                       </div>
 
@@ -637,14 +657,25 @@ type SendingState = {
 };
 
 /** Test mode / live, and the "Pause all sending" switch (admin key needed). */
-function SendingCard({ onMessage, onChanged }: { onMessage: (tone: "ok" | "error", text: string) => void; onChanged: () => void }) {
+function SendingCard({
+  onMessage,
+  onChanged,
+  refreshKey,
+  onCheck,
+}: {
+  onMessage: (tone: "ok" | "error", text: string) => void;
+  onChanged: () => void;
+  refreshKey: number;
+  onCheck: () => Promise<void>;
+}) {
   const [st, setSt] = useState<SendingState | null>(null);
   const [adminKey, setAdminKey] = useState("");
   const [working, setWorking] = useState(false);
   const load = useCallback(async () => setSt(await call<SendingState>("/api/sending")), []);
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, refreshKey]);
+  const [checking, setChecking] = useState(false);
 
   async function toggle() {
     if (!st) return;
@@ -682,6 +713,10 @@ function SendingCard({ onMessage, onChanged }: { onMessage: (tone: "ok" | "error
           <p className={st.paused ? "font-semibold text-rose-700" : "text-emerald-700"} data-testid="paused-state">
             {st.paused ? "All sending is PAUSED." : "Sending is on (automatic)."}
           </p>
+          <p className="text-xs text-stone-500" data-testid="last-check">
+            Last check: {st.last_check_at ? ago(st.last_check_at) : "never"}
+          </p>
+          {st.last_check_error && <p className="rounded-lg bg-rose-50 px-2 py-1 text-xs text-rose-800">{st.last_check_error}</p>}
         </div>
       )}
       <div className="mt-3 flex gap-2">
@@ -699,6 +734,18 @@ function SendingCard({ onMessage, onChanged }: { onMessage: (tone: "ok" | "error
           {st?.paused ? "Resume sending" : "Pause all sending"}
         </button>
       </div>
+      <button
+        onClick={async () => {
+          setChecking(true);
+          await onCheck();
+          setChecking(false);
+        }}
+        disabled={checking}
+        className={`${BTN_SECONDARY} mt-2 w-full`}
+      >
+        {checking && <Spinner />}
+        {checking ? "Checking…" : "Check now"}
+      </button>
     </section>
   );
 }
@@ -810,32 +857,42 @@ function StatusItem({
   );
 }
 
-function ReminderWait({ view, onSaved }: { view: View; onSaved: (msg: string, ok: boolean) => void }) {
-  const [minutes, setMinutes] = useState(String(view.batch.reminder_wait_minutes));
+function minutesToField(m: number): { value: string; unit: "minutes" | "hours" } {
+  return m >= 60 && m % 60 === 0 ? { value: String(m / 60), unit: "hours" } : { value: String(m), unit: "minutes" };
+}
+
+/** The two adjustable waits, typed in minutes or hours. */
+function Waits({ view, onSaved }: { view: View; onSaved: (msg: string, ok: boolean) => void }) {
+  const [rem, setRem] = useState(minutesToField(view.batch.reminder_wait_minutes));
+  const [nor, setNor] = useState(minutesToField(view.batch.no_reply_wait_minutes ?? 60));
   const [saving, setSaving] = useState(false);
-  useEffect(() => setMinutes(String(view.batch.reminder_wait_minutes)), [view.batch.reminder_wait_minutes]);
+  useEffect(() => setRem(minutesToField(view.batch.reminder_wait_minutes)), [view.batch.reminder_wait_minutes]);
+  useEffect(() => setNor(minutesToField(view.batch.no_reply_wait_minutes ?? 60)), [view.batch.no_reply_wait_minutes]);
+  const toMinutes = (f: { value: string; unit: string }) => Math.round(Number(f.value) * (f.unit === "hours" ? 60 : 1));
+  const field = (label: string, f: { value: string; unit: "minutes" | "hours" }, set: (f: { value: string; unit: "minutes" | "hours" }) => void, id: string) => (
+    <label htmlFor={id} className="flex flex-wrap items-center gap-2">
+      <span className="min-w-[12rem]">{label}</span>
+      <input id={id} type="number" min={0} step="any" value={f.value} onChange={(e) => set({ ...f, value: e.target.value })} className="w-20 rounded-lg border border-lav-200 px-2 py-1" />
+      <select value={f.unit} onChange={(e) => set({ ...f, unit: e.target.value as "minutes" | "hours" })} className="rounded-lg border border-lav-200 bg-white px-2 py-1" aria-label={`${label} unit`}>
+        <option value="minutes">minutes</option>
+        <option value="hours">hours</option>
+      </select>
+    </label>
+  );
   return (
     <form
-      className="mt-auto flex flex-wrap items-center gap-2 border-t border-lav-100 pt-4 text-sm text-stone-600"
+      className="mt-auto space-y-2 border-t border-lav-100 pt-4 text-sm text-stone-600"
       onSubmit={async (e) => {
         e.preventDefault();
         setSaving(true);
-        const r = await call(`/api/batches/${view.batch.id}`, jsonInit("PATCH", { reminder_wait_minutes: Number(minutes) }));
+        const r = await call(`/api/batches/${view.batch.id}`, jsonInit("PATCH", { reminder_wait_minutes: toMinutes(rem), no_reply_wait_minutes: toMinutes(nor) }));
         setSaving(false);
         onSaved(r.message ?? (r.ok ? "Saved." : "Could not save."), r.ok);
       }}
     >
-      <label htmlFor="wait">If a creator doesn&apos;t reply, draft one reminder after</label>
-      <input
-        id="wait"
-        type="number"
-        min={1}
-        step={1}
-        value={minutes}
-        onChange={(e) => setMinutes(e.target.value)}
-        className="w-24 rounded-lg border border-lav-200 px-2 py-1"
-      />
-      <span>minutes (counted from when you click Send).</span>
+      {field("Reminder after no reply for", rem, setRem, "wait")}
+      {field("Then no response after another", nor, setNor, "noreply")}
+      <p className="text-xs text-stone-500">Counted from when our last email was actually sent. Checks run about every 5 minutes, so each wait can end up to 5 minutes late.</p>
       <button disabled={saving} className={`${BTN_SECONDARY} px-3 py-1`}>
         {saving && <Spinner />}
         {saving ? "Saving…" : "Save"}

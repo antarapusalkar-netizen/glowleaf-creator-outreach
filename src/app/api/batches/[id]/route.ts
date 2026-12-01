@@ -3,7 +3,7 @@
 import { json, safe } from "@/lib/api";
 import { isUuid } from "@/lib/ids";
 import { batchView } from "@/lib/view";
-import { runSilenceCheck, setReminderWait } from "@/lib/workflow";
+import { runSilenceCheck, setWaits } from "@/lib/workflow";
 
 export const dynamic = "force-dynamic";
 
@@ -15,16 +15,16 @@ export const GET = safe(async (_req: Request, { params }: { params: Promise<{ id
   return view ? json(view) : json({ ok: false, message: "Batch not found." }, 404);
 });
 
-// PATCH /api/batches/:id  { reminder_wait_minutes } — adjustable reminder wait.
+// PATCH /api/batches/:id  { reminder_wait_minutes?, no_reply_wait_minutes? } — the two adjustable waits.
 export const PATCH = safe(async (req: Request, { params }: { params: Promise<{ id: string }> }) => {
   const { id } = await params;
   if (!isUuid(id)) return json({ ok: false, message: "Batch not found." }, 404);
-  let minutes: unknown;
+  let input: { reminder_wait_minutes?: unknown; no_reply_wait_minutes?: unknown } = {};
   try {
-    minutes = ((await req.json()) as { reminder_wait_minutes?: unknown }).reminder_wait_minutes;
+    input = await req.json();
   } catch {
-    minutes = undefined;
+    input = {};
   }
-  const r = await setReminderWait(id, typeof minutes === "number" ? minutes : Number.NaN);
-  return json(r.ok ? { ok: true, message: `Reminder wait set to ${minutes} minute(s).` } : r);
+  const r = await setWaits(id, input);
+  return json(r.ok ? { ...r, message: "Waits saved." } : r, r.ok ? 200 : 400);
 });

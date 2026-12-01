@@ -189,7 +189,7 @@ async function waitingSince(batchId: string, inviteId: string): Promise<Date | n
 /** Silence check for open invitations: one reminder after the wait, then NO_RESPONSE. force = "Send reminder now". */
 export async function runSilenceCheck(batchId: string, opts: { now?: Date; inviteId?: string; force?: boolean } = {}) {
   const sql = getSql();
-  const [batch] = await sql`SELECT reminder_wait_minutes FROM batches WHERE id = ${batchId}`;
+  const [batch] = await sql`SELECT reminder_wait_minutes, no_reply_wait_minutes FROM batches WHERE id = ${batchId}`;
   if (!batch) return [];
   const open = await sql`SELECT invite_id FROM invitations WHERE batch_id = ${batchId} AND status = 'AWAITING_REPLY' ORDER BY sheet_row`;
   const results: { invite_id: string; changed: boolean; reason: string }[] = [];
@@ -199,7 +199,8 @@ export async function runSilenceCheck(batchId: string, opts: { now?: Date; invit
     const d = decideSilence(toState(inv), {
       waitingSince: await waitingSince(batchId, invite_id),
       now: opts.now ?? new Date(),
-      waitMinutes: batch.reminder_wait_minutes,
+      reminderWaitMinutes: batch.reminder_wait_minutes,
+      noReplyWaitMinutes: batch.no_reply_wait_minutes,
       force: opts.force,
     });
     if (d.changed) await applyDecision(batchId, inv, d, "", "silence");
@@ -233,10 +234,24 @@ export async function maybeDraftSummary(batchId: string): Promise<{ drafted: boo
   return { drafted: true, reason: "All invitations settled; summary drafted." };
 }
 
-/** Adjustable reminder wait (minutes). */
-export async function setReminderWait(batchId: string, minutes: number) {
-  if (!Number.isInteger(minutes) || minutes < 1) return { ok: false as const, message: "Wait time must be a whole number of minutes, at least 1." };
+/** The two adjustable waits, in minutes (the dashboard lets you type minutes or hours). */
+export async function setWaits(batchId: string, waits: { reminder_wait_minutes?: unknown; no_reply_wait_minutes?: unknown }) {
+  const ok = (v: unknown) => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 60 * 24 * 30;
+  const r = waits.reminder_wait_minutes;
+  const n = waits.no_reply_wait_minutes;
+  if (r === undefined && n === undefined) return { ok: false as const, message: "Send reminder_wait_minutes and/or no_reply_wait_minutes." };
+  if ((r !== undefined && !ok(r)) || (n !== undefined && !ok(n))) {
+    return { ok: false as const, message: "Each wait must be a whole number of minutes, from 1 minute to 30 days." };
+  }
   const sql = getSql();
-  const rows = await sql`UPDATE batches SET reminder_wait_minutes = ${minutes} WHERE id = ${batchId} RETURNING id`;
-  return rows.length ? { ok: true as const } : { ok: false as const, message: "Batch not found." };
+  const rows = await sql`
+    UPDATE batches SET reminder_wait_minutes = COALESCE(${(r as number) ?? null}::int, reminder_wait_minutes),
+                       no_reply_wait_minutes = COALESCE(${(n as number) ?? null}::int, no_reply_wait_minutes)
+    WHERE id = ${batchId} RETURNING reminder_wait_minutes, no_reply_wait_minutes`;
+  return rows.length
+    ? { ok: true as const, reminder_wait_minutes: rows[0].reminder_wait_minutes as number, no_reply_wait_minutes: rows[0].no_reply_wait_minutes as number }
+    : { ok: false as const, message: "Batch not found." };
 }
+
+/** Kept for the older API shape: sets only the reminder wait. */
+export const setReminderWait = (batchId: string, minutes: number) => setWaits(batchId, { reminder_wait_minutes: minutes });

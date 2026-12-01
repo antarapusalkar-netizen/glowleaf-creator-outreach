@@ -110,11 +110,11 @@ export async function runSimulation() {
 
   // Silence: pretend the wait time has passed (only the clock is simulated; the core rule decides).
   const sql = getSql();
-  const [{ reminder_wait_minutes: wait }] = await sql`SELECT reminder_wait_minutes FROM batches WHERE id = ${batchId}`;
-  const later = () => new Date(Date.now() + (wait + 1) * 60000);
-  await runSilenceCheck(batchId, { now: later() }); // → one reminder
+  const [w] = await sql`SELECT reminder_wait_minutes, no_reply_wait_minutes FROM batches WHERE id = ${batchId}`;
+  const later = (minutes: number) => new Date(Date.now() + (minutes + 1) * 60000);
+  await runSilenceCheck(batchId, { now: later(w.reminder_wait_minutes) }); // → one reminder
   await simulateSending(batchId);
-  await runSilenceCheck(batchId, { now: later() }); // → NO_RESPONSE, then the summary is drafted
+  await runSilenceCheck(batchId, { now: later(w.no_reply_wait_minutes) }); // → NO_RESPONSE, then the summary is drafted
   return batchId;
 }
 
