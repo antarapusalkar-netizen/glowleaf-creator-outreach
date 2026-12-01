@@ -42,6 +42,7 @@ The professor asked for real emails: the Excel will contain REAL MESA addresses;
 - **Timer:** an outside timer (cron-job.org) calls a protected endpoint every 5 minutes; the Vercel daily cron stays as a backup; opening the dashboard also runs a check; the dashboard shows "last check: X minutes ago".
 - **Waits:** two adjustable settings per upload, in minutes or hours: reminder wait (starting value 45 min) and no-reply wait after the reminder (starting value 60 min). Starting values only; the user will change them after hearing from the professor. Never hardcode 24 hours.
 - **Build order, stop after each step for the user's OK:** (1) Gmail connection, (2) sending, (3) reading replies, (4) timer and waits, (5) tests. Testing order: automated tests with a fake Gmail (quoted text, auto-replies, bounces, duplicate messages, "12k", above-max, exclusivity, unclear, "please don't email me again"), then a real test with only 2–3 of the user's own addresses in test mode, then live. Step 1 starts only after the user confirms the Google setup is done.
+- **Went live 2026-12-01** (user wrote "go live"): `SEND_MODE=live` set in Vercel production. Gmail connected as the user's MESA Workspace account. The own-address real test (step c) had not been run before going live; a one-address check was run right after.
 - OAuth client ID/secret live in Vercel env vars; the refresh token is stored encrypted in the database (key only in Vercel env). Never in the repo.
 
 ## HUMAN-IN-THE-LOOP EMAIL (original exam decision — superseded by GMAIL AUTOMATION above)
