@@ -119,3 +119,24 @@ CREATE TABLE IF NOT EXISTS oauth_states (
   state_hash  text PRIMARY KEY,
   created_at  timestamptz NOT NULL DEFAULT now()
 );
+
+-- Gmail step 2: sending through Gmail. 'held' = not sent because test mode is on and the address is not on TEST_ALLOWLIST.
+ALTER TABLE emails DROP CONSTRAINT IF EXISTS emails_state_check;
+ALTER TABLE emails ADD CONSTRAINT emails_state_check CHECK (state IN ('draft', 'sent', 'failed', 'held'));
+ALTER TABLE emails ADD COLUMN IF NOT EXISTS gmail_message_id text;
+ALTER TABLE emails ADD COLUMN IF NOT EXISTS gmail_thread_id text;
+-- Where the creator last replied, so our response joins that conversation.
+ALTER TABLE invitations ADD COLUMN IF NOT EXISTS reply_thread_id text;
+ALTER TABLE invitations ADD COLUMN IF NOT EXISTS last_inbound_message_id text;
+-- One row of app-wide state: the Pause switch, the check lock and the last check.
+CREATE TABLE IF NOT EXISTS app_state (
+  id                integer PRIMARY KEY CHECK (id = 1),
+  paused            boolean NOT NULL DEFAULT false,
+  lock_until        timestamptz,
+  last_check_at     timestamptz,
+  last_check_note   text,
+  last_check_error  text
+);
+INSERT INTO app_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+-- Only uploads made after Gmail automation was switched on are sent/checked automatically; older uploads stay as they were.
+ALTER TABLE batches ADD COLUMN IF NOT EXISTS automated boolean NOT NULL DEFAULT false;

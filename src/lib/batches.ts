@@ -23,7 +23,7 @@ export async function createBatch(parsed: ParseResult, fileName: string, mode: M
   }
 
   const queries = [
-    sql`INSERT INTO batches (id, file_name, mode, is_valid) VALUES (${batchId}, ${fileName}, ${mode}, true)`,
+    sql`INSERT INTO batches (id, file_name, mode, is_valid, automated) VALUES (${batchId}, ${fileName}, ${mode}, true, ${mode === "real"})`,
     ...parsed.creators.map(
       (c) => sql`INSERT INTO creators (batch_id, creator_id, name, email, niche, standard_fee, max_fee)
                  VALUES (${batchId}, ${c.creator_id}, ${c.name}, ${c.email}, ${c.niche}, ${c.standard_fee}, ${c.max_fee})`,

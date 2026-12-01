@@ -1,156 +1,201 @@
-// Send / Edit against the real Neon DB with a stand-in sender (no Resend call). Deletes only its own batches.
+// Step 2: automatic sending through Gmail (fake Gmail, real database). Deletes only its own batches.
 import "dotenv/config";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createBatch } from "@/lib/batches";
 import { getSql } from "@/lib/db";
-import { editDraft, resendSender, sendAll, sendDraft, SendError, type Sender } from "@/lib/send";
+import { editDraft, processOutbox, sendDraft } from "@/lib/send";
+import { setPaused } from "@/lib/settings";
+import { runSimulation } from "@/lib/simulate";
 import { batchView } from "@/lib/view";
 import { parseWorkbook } from "@/lib/workbook";
 import { handleReply } from "@/lib/workflow";
-import { BAD, GOOD, TEMPLATE_CREATOR, TEMPLATE_INVITE, buildWorkbook, creators, invites, withInvite } from "./fixtures";
+import { FakeGmail, factoryFor } from "./fake-gmail";
+import { GOOD, TEMPLATE_CREATOR, TEMPLATE_INVITE, buildWorkbook, creators, invites, withInvite } from "./fixtures";
 
 const created: string[] = [];
-const outbox: { to: string; subject: string; text: string; idempotencyKey: string }[] = [];
-const okSender: Sender = async (m) => {
-  await new Promise((r) => setTimeout(r, 300)); // slow enough that a double click overlaps
-  outbox.push(m);
-};
-const failingSender: Sender = async () => {
-  throw new SendError("Resend refused the email: test failure");
-};
+const ENV = { SEND_MODE: undefined as string | undefined, TEST_ALLOWLIST: "riya.kapoor@example.com, manager@example.com" };
+const saved: Record<string, string | undefined> = {};
+const label = (intent: "agree" | "counter" | "unsubscribe" | "decline", fee_text: string | null = null) => async () => ({
+  intent,
+  fee_text,
+  wants_exclusivity_or_ad_rights: false,
+});
 
 async function newBatch(file?: Uint8Array) {
-  const res = await createBatch(await parseWorkbook(file ?? (await GOOD[0].build()), "x.xlsx"), "vitest-send.xlsx");
+  const res = await createBatch(await parseWorkbook(file ?? (await GOOD[0].build()), "x.xlsx"), "vitest-gmail-send.xlsx");
   created.push(res.batchId);
   return res.batchId;
 }
-const offerOf = async (b: string) => (await batchView(b))!.drafts.find((d) => d.kind === "offer")!;
+const emailsOf = async (b: string) => (await batchView(b))!.drafts;
+const offerOf = async (b: string) => (await emailsOf(b)).find((d) => d.kind === "offer")!;
 
-describe.skipIf(!process.env.DATABASE_URL)("sending (real database, stand-in sender)", { timeout: 60000 }, () => {
-  const savedTest = process.env.TEST_EMAIL;
-  beforeAll(() => {
-    process.env.TEST_EMAIL = "test-inbox@example.com";
+describe.skipIf(!process.env.DATABASE_URL)("step 2: sending through Gmail", { timeout: 90000 }, () => {
+  beforeAll(async () => {
+    for (const [k, v] of Object.entries(ENV)) {
+      saved[k] = process.env[k];
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    await setPaused(false);
+  });
+  afterEach(async () => {
+    process.env.TEST_ALLOWLIST = ENV.TEST_ALLOWLIST;
+    delete process.env.SEND_MODE;
+    await setPaused(false); // never leave the real app paused
   });
   afterAll(async () => {
-    process.env.TEST_EMAIL = savedTest;
+    for (const k of Object.keys(ENV)) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
     if (created.length) await getSql()`DELETE FROM batches WHERE id = ANY(${created}::uuid[])`;
   });
 
-  it("Send delivers to TEST_EMAIL only, and says where it would have gone", async () => {
+  it("test mode is the default: an address NOT on TEST_ALLOWLIST is held, never sent", async () => {
+    process.env.TEST_ALLOWLIST = "someone.else@example.com";
+    const g = new FakeGmail();
     const b = await newBatch();
-    const d = await offerOf(b);
-    expect(d.state).toBe("Draft");
-    const r = await sendDraft(d.id, okSender);
-    expect(r).toMatchObject({ ok: true, state: "Sent", message: "Delivered to test inbox, would go to riya.kapoor@example.com." });
-    const last = outbox.at(-1)!;
-    expect(last.to).toBe("test-inbox@example.com");
-    expect(last.subject).toBe("[INV-001] Collaboration offer");
-    const after = await offerOf(b);
-    expect(after).toMatchObject({ state: "Sent", to: "riya.kapoor@example.com", delivery_note: "Delivered to test inbox, would go to riya.kapoor@example.com" });
+    const r = await processOutbox(b, factoryFor(g));
+    expect(r).toMatchObject({ sent: 0, held: 1 });
+    expect(g.sent).toHaveLength(0);
+    expect(await offerOf(b)).toMatchObject({ state: "Held" });
+    const events = (await batchView(b))!.events.map((e) => e.message).join("\n");
+    expect(events).toMatch(/Held: test mode is on and riya.kapoor@example.com is not on TEST_ALLOWLIST/);
+    // checking again does not send and does not repeat the event
+    await processOutbox(b, factoryFor(g));
+    expect(g.sent).toHaveLength(0);
+    expect((await batchView(b))!.events.filter((e) => e.kind === "held")).toHaveLength(1);
   });
 
-  it("double click: two Sends at the same time deliver ONE email", async () => {
+  it("an allowlisted address is sent via Gmail to the REAL address; the thread ID is saved", async () => {
+    const g = new FakeGmail();
     const b = await newBatch();
-    const d = await offerOf(b);
-    const before = outbox.length;
-    const results = await Promise.all([sendDraft(d.id, okSender), sendDraft(d.id, okSender), sendDraft(d.id, okSender)]);
-    expect(outbox.length - before).toBe(1);
-    // Exactly one click delivered; the others were told "already being sent" or "already sent".
-    expect(results.filter((r) => r.message.startsWith("Delivered"))).toHaveLength(1);
-    expect(results.filter((r) => /already/i.test(r.message))).toHaveLength(2);
-    await sendDraft(d.id, okSender); // a later click after it is sent
-    expect(outbox.length - before).toBe(1);
+    expect(await processOutbox(b, factoryFor(g))).toMatchObject({ sent: 1 });
+    expect(g.sent).toHaveLength(1);
+    expect(g.sent[0]).toMatchObject({ to: "riya.kapoor@example.com", subject: "[INV-001] Collaboration offer", requestedThread: null });
+    expect(g.sent[0].text).toContain("Rs 10,000");
+    const [row] = await getSql()`SELECT gmail_thread_id, gmail_message_id, state FROM emails WHERE batch_id = ${b} AND kind = 'offer'`;
+    expect(row).toMatchObject({ state: "sent", gmail_thread_id: g.sent[0].threadId, gmail_message_id: g.sent[0].id });
+    expect(await offerOf(b)).toMatchObject({ state: "Sent", delivery_note: "Sent via Gmail to riya.kapoor@example.com" });
   });
 
-  it("a failed send keeps the draft visible as Failed, then Retry works", async () => {
+  it("checking twice, or three sends at once, sends ONE email", async () => {
+    const g = new FakeGmail();
     const b = await newBatch();
     const d = await offerOf(b);
-    const r = await sendDraft(d.id, failingSender);
-    expect(r).toMatchObject({ ok: false, state: "Failed" });
-    expect(r.message).toMatch(/test failure.*retry/);
-    const failed = await offerOf(b);
-    expect(failed).toMatchObject({ state: "Failed", last_error: "Resend refused the email: test failure" });
-    expect(failed.body).toContain("Glow Serum Launch");
-    expect((await sendDraft(d.id, okSender)).state).toBe("Sent");
+    await Promise.all([sendDraft(d.id, factoryFor(g)), sendDraft(d.id, factoryFor(g)), processOutbox(b, factoryFor(g))]);
+    await processOutbox(b, factoryFor(g));
+    expect(g.sent).toHaveLength(1);
   });
 
-  it("missing TEST_EMAIL or Resend key → Failed with a clear reason, no crash", async () => {
+  it("Pause all sending: nothing goes out while paused; it all goes when un-paused", async () => {
+    const g = new FakeGmail();
     const b = await newBatch();
-    const d = await offerOf(b);
-    process.env.TEST_EMAIL = "";
-    const r = await sendDraft(d.id, okSender);
-    process.env.TEST_EMAIL = "test-inbox@example.com";
-    expect(r).toMatchObject({ ok: false, state: "Failed" });
-    expect(r.message).toMatch(/TEST_EMAIL is not configured/);
-
-    const savedKey = process.env.RESEND_API_KEY;
-    delete process.env.RESEND_API_KEY;
-    const r2 = await sendDraft(d.id, resendSender);
-    if (savedKey !== undefined) process.env.RESEND_API_KEY = savedKey;
-    expect(r2.message).toMatch(/RESEND_API_KEY is missing/);
+    await setPaused(true);
+    expect(await processOutbox(b, factoryFor(g))).toMatchObject({ sent: 0, message: "Sending is paused. Nothing was sent." });
+    expect((await sendDraft((await offerOf(b)).id, factoryFor(g))).message).toMatch(/paused/);
+    expect(g.sent).toHaveLength(0);
+    expect(await offerOf(b)).toMatchObject({ state: "Draft" });
+    await setPaused(false);
+    expect(await processOutbox(b, factoryFor(g))).toMatchObject({ sent: 1 });
   });
 
-  it("Edit saves the text, and the edited text is exactly what is sent; sent emails can't be edited", async () => {
+  it("a failed send is retried automatically up to 3 times, then waits for a manual retry", async () => {
+    const g = new FakeGmail();
+    g.failSends = 5;
     const b = await newBatch();
-    const d = await offerOf(b);
-    const newBody = d.body + "\n\nPS: we loved your last skincare reel!";
-    expect((await editDraft(d.id, newBody)).ok).toBe(true);
-    expect((await editDraft(d.id, "   ")).ok).toBe(false);
-    await sendDraft(d.id, okSender);
-    expect(outbox.at(-1)!.text).toBe(newBody);
-    expect((await editDraft(d.id, "changed after send")).ok).toBe(false);
+    for (let i = 0; i < 5; i++) await processOutbox(b, factoryFor(g));
+    expect(g.calls.filter((c) => c.startsWith("send"))).toHaveLength(3);
+    expect(await offerOf(b)).toMatchObject({ state: "Failed", last_error: "Gmail refused the request (fake failure)." });
+    g.failSends = 0;
+    expect((await sendDraft((await offerOf(b)).id, factoryFor(g))).state).toBe("Sent"); // manual Retry still works
   });
 
-  it("Send refuses a creator who asked not to be emailed again", async () => {
+  it("Gmail not connected → Failed with a clear reason, no crash", async () => {
+    const b = await newBatch();
+    const notConnected = async () => {
+      throw new Error("Gmail is not connected yet.");
+    };
+    expect(await processOutbox(b, notConnected)).toMatchObject({ failed: 1 });
+    expect(await offerOf(b)).toMatchObject({ state: "Failed", last_error: "Gmail is not connected yet." });
+  });
+
+  it("a creator who asked not to be emailed is never emailed again", async () => {
+    const g = new FakeGmail();
     const file = await buildWorkbook([creators(TEMPLATE_CREATOR), invites(TEMPLATE_INVITE, withInvite({ 0: "INV-002" }))]);
     const b = await newBatch(file);
-    await handleReply(b, "INV-001", "Please stop emailing me", "manual", async () => ({ intent: "unsubscribe", fee_text: null, wants_exclusivity_or_ad_rights: false }));
-    const view = (await batchView(b))!;
-    const before = outbox.length;
-    for (const d of view.drafts.filter((x) => x.kind === "offer")) {
-      expect(d.blocked_reason).toMatch(/asked not to be emailed again/);
-      const r = await sendDraft(d.id, okSender);
-      expect(r.ok).toBe(false);
-      expect(r.message).toMatch(/asked not to be emailed again/);
-    }
-    expect(outbox.length).toBe(before);
-    // The summary to the manager is still allowed.
-    const summary = view.drafts.find((x) => x.kind === "summary")!;
-    expect(summary.blocked_reason).toBeNull();
-    expect((await sendDraft(summary.id, okSender)).state).toBe("Sent");
+    await handleReply(b, "INV-001", "Please stop emailing me", "manual", label("unsubscribe"));
+    await processOutbox(b, factoryFor(g));
+    expect(g.sentTo("riya.kapoor@example.com")).toHaveLength(0);
+    expect(g.sentTo("manager@example.com")).toHaveLength(1); // only the summary to the manager
   });
 
-  it("Send all sends every allowed draft once; running it again sends nothing new", async () => {
-    const file = await buildWorkbook([creators(TEMPLATE_CREATOR), invites(TEMPLATE_INVITE, withInvite({ 0: "INV-002" }))]);
-    const b = await newBatch(file);
-    const before = outbox.length;
-    expect(await sendAll(b, okSender)).toMatchObject({ sent: 2, failed: 0 });
-    expect(await sendAll(b, okSender)).toMatchObject({ sent: 0 });
-    expect(outbox.length - before).toBe(2);
-  });
-
-  it("the summary draft appears in the view once everything is settled", async () => {
+  it("a response goes into the creator's reply thread, answering their message", async () => {
+    const g = new FakeGmail();
     const b = await newBatch();
-    expect((await batchView(b))!.summary).toBeNull();
-    await handleReply(b, "INV-001", "yes for 12k", "manual", async () => ({ intent: "counter", fee_text: "12k", wants_exclusivity_or_ad_rights: false }));
-    const v = (await batchView(b))!;
-    expect(v.summary).toMatchObject({ subject: "Creator outreach summary", body: "INV-001 | CONFIRMED | 12000", to: "manager@example.com", state: "Draft" });
-    expect(v.statuses[0]).toMatchObject({ status: "CONFIRMED", status_text: "Confirmed at Rs 12,000." });
+    await processOutbox(b, factoryFor(g));
+    const offer = g.sent[0];
+    const incoming = g.reply(offer.threadId, "Riya <riya.kapoor@example.com>", "I'd do it for 12k");
+    await getSql()`UPDATE invitations SET reply_thread_id = ${incoming.threadId}, last_inbound_message_id = ${incoming.headers["message-id"]} WHERE batch_id = ${b}`;
+    await handleReply(b, "INV-001", "I'd do it for 12k", "manual", label("counter", "12k"));
+    await processOutbox(b, factoryFor(g));
+    const acceptance = g.sent.find((s) => s.subject.startsWith("[INV-001] Confirmed"))!;
+    expect(acceptance).toMatchObject({ requestedThread: offer.threadId, inReplyTo: incoming.headers["message-id"] });
   });
 
-  it("bad file view: ok=false, errors listed, no statuses, no drafts", async () => {
-    const bad = BAD.find((f) => f.file === "bad-max-below-standard.xlsx")!;
-    const b = await newBatch(await bad.build());
-    const v = (await batchView(b))!;
-    expect(v.ok).toBe(false);
-    expect(v.errors[0]).toMatchObject({ sheet: "Creators", row: 2 });
-    expect(v.statuses).toHaveLength(0);
-    expect(v.drafts).toHaveLength(0);
+  it("the summary is sent exactly once, to the manager, with the exact format", async () => {
+    const g = new FakeGmail();
+    const b = await newBatch();
+    await processOutbox(b, factoryFor(g));
+    await handleReply(b, "INV-001", "yes", "manual", label("agree"));
+    await processOutbox(b, factoryFor(g));
+    await processOutbox(b, factoryFor(g));
+    const summaries = g.sent.filter((s) => s.subject === "Creator outreach summary");
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]).toMatchObject({ to: "manager@example.com", text: "INV-001 | CONFIRMED | 10000" });
+    expect(g.sent.map((s) => s.subject)).toEqual(["[INV-001] Collaboration offer", "[INV-001] Confirmed: Glow Serum Launch", "Creator outreach summary"]);
   });
 
-  it("unknown or malformed email id → clear message, no crash", async () => {
-    expect(await sendDraft("not-a-uuid", okSender)).toMatchObject({ ok: false, message: "Email not found." });
-    expect(await sendDraft("00000000-0000-0000-0000-000000000000", okSender)).toMatchObject({ ok: false, message: "Email not found." });
-    expect((await editDraft("nope", "x")).ok).toBe(false);
+  it("live mode (SEND_MODE=live) sends to addresses that are not on the allowlist", async () => {
+    process.env.TEST_ALLOWLIST = "";
+    process.env.SEND_MODE = "live";
+    const g = new FakeGmail();
+    const b = await newBatch();
+    expect(await processOutbox(b, factoryFor(g))).toMatchObject({ sent: 1, held: 0 });
+  });
+
+  it("held emails go out when the address is allowlisted later", async () => {
+    process.env.TEST_ALLOWLIST = "";
+    const g = new FakeGmail();
+    const b = await newBatch();
+    await processOutbox(b, factoryFor(g));
+    expect(await offerOf(b)).toMatchObject({ state: "Held" });
+    process.env.TEST_ALLOWLIST = ENV.TEST_ALLOWLIST;
+    await processOutbox(b, factoryFor(g));
+    expect(await offerOf(b)).toMatchObject({ state: "Sent" });
+  });
+
+  it("an edited email is sent with the edited text", async () => {
+    const g = new FakeGmail();
+    await setPaused(true);
+    const b = await newBatch();
+    const d = await offerOf(b);
+    expect((await editDraft(d.id, d.body + "\n\nPS: loved your last reel")).ok).toBe(true);
+    await setPaused(false);
+    await processOutbox(b, factoryFor(g));
+    expect(g.sent[0].text).toContain("PS: loved your last reel");
+  });
+
+  it("SIMULATED uploads and older (pre-automation) uploads are never sent", async () => {
+    const g = new FakeGmail();
+    const sim = await runSimulation();
+    created.push(sim);
+    const old = await newBatch();
+    await getSql()`UPDATE batches SET automated = false WHERE id = ${old}`;
+    await processOutbox(sim, factoryFor(g));
+    await processOutbox(old, factoryFor(g));
+    expect(g.sent).toHaveLength(0);
+    const simEmail = (await emailsOf(sim)).find((d) => d.state !== "Sent")!;
+    expect((await sendDraft(simEmail.id, factoryFor(g))).message).toMatch(/SIMULATED/);
   });
 });

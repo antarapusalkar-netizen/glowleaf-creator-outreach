@@ -21,7 +21,7 @@ type Draft = {
   to: string;
   subject: string;
   body: string;
-  state: "Draft" | "Sent" | "Failed";
+  state: "Draft" | "Sent" | "Failed" | "Held";
   delivery_note: string | null;
   last_error: string | null;
   edited: boolean;
@@ -69,6 +69,7 @@ const STATE_STYLE: Record<Draft["state"], string> = {
   Draft: "bg-lav-50 text-lav-800 ring-lav-200",
   Sent: "bg-emerald-50 text-emerald-700 ring-emerald-200",
   Failed: "bg-rose-50 text-rose-700 ring-rose-200",
+  Held: "bg-amber-50 text-amber-800 ring-amber-200",
 };
 
 const BTN_PRIMARY = "btn inline-flex items-center justify-center gap-2 rounded-xl bg-lav-700 px-4 py-2 text-sm font-semibold text-white hover:bg-lav-800 disabled:opacity-50";
@@ -327,6 +328,7 @@ export default function Dashboard() {
             {/* Right panel: demo, results, summary */}
             <aside className="flex flex-col gap-6 xl:col-start-2 xl:row-span-2 xl:row-start-1" aria-label="Demo, results and summary">
               <GmailCard onMessage={(tone, text) => setNotice({ tone, text })} />
+              <SendingCard onMessage={(tone, text) => setNotice({ tone, text })} onChanged={() => view && loadView(view.batch.id, true)} />
               <section className="anim-rise rounded-3xl bg-lav-200/70 p-5" style={delay(1)}>
                 <h2 className="text-base font-bold text-lav-900">Try a full run</h2>
                 <p className="mt-1 text-sm text-lav-800/80">Sample creators and sample replies, kept separate from real uploads. No email is delivered.</p>
@@ -474,7 +476,7 @@ export default function Dashboard() {
                             <p className="text-sm text-stone-500">
                               {sim
                                 ? "SIMULATED: these emails were never delivered."
-                                : "Sent emails go to the test inbox only (exam safety); each card shows the real address it would go to."}
+                                : "Emails are sent automatically through Gmail. In test mode only allowlisted addresses get them; the rest are held."}
                             </p>
                           </div>
                           {!sim && (
@@ -600,6 +602,84 @@ function GmailCard({ onMessage }: { onMessage: (tone: "ok" | "error", text: stri
             </button>
           )}
         </div>
+      </div>
+    </section>
+  );
+}
+
+
+type SendingState = {
+  ok: boolean;
+  message?: string;
+  mode?: "test" | "live";
+  allowlist_count?: number;
+  paused?: boolean;
+  last_check_at?: string | null;
+  last_check_error?: string | null;
+};
+
+/** Test mode / live, and the "Pause all sending" switch (admin key needed). */
+function SendingCard({ onMessage, onChanged }: { onMessage: (tone: "ok" | "error", text: string) => void; onChanged: () => void }) {
+  const [st, setSt] = useState<SendingState | null>(null);
+  const [adminKey, setAdminKey] = useState("");
+  const [working, setWorking] = useState(false);
+  const load = useCallback(async () => setSt(await call<SendingState>("/api/sending")), []);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function toggle() {
+    if (!st) return;
+    setWorking(true);
+    const r = await call<SendingState>("/api/sending", jsonInit("POST", { adminKey, paused: !st.paused }));
+    setWorking(false);
+    onMessage(r.ok ? "ok" : "error", r.message ?? (r.ok ? "Done." : "Could not change sending."));
+    if (r.ok) {
+      setSt(r);
+      onChanged();
+    }
+  }
+
+  return (
+    <section className="anim-rise rounded-3xl bg-white p-5 shadow-sm ring-1 ring-lav-200" data-testid="sending-card">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-base font-bold text-lav-900">Sending</h2>
+        {st?.mode && (
+          <span className={`rounded-md px-2 py-0.5 text-xs font-bold ${st.mode === "live" ? "bg-rose-100 text-rose-800" : "bg-amber-100 text-amber-800"}`} data-testid="send-mode">
+            {st.mode === "live" ? "LIVE" : "TEST MODE"}
+          </span>
+        )}
+      </div>
+      {!st ? (
+        <p className="mt-1 text-sm text-stone-500">
+          <Spinner /> Checking…
+        </p>
+      ) : (
+        <div className="mt-1 space-y-1 text-sm text-stone-600">
+          <p>
+            {st.mode === "live"
+              ? "Emails go to the real addresses in the sheet."
+              : `Only ${st.allowlist_count ?? 0} allowlisted address(es) get real email; everything else is held.`}
+          </p>
+          <p className={st.paused ? "font-semibold text-rose-700" : "text-emerald-700"} data-testid="paused-state">
+            {st.paused ? "All sending is PAUSED." : "Sending is on (automatic)."}
+          </p>
+        </div>
+      )}
+      <div className="mt-3 flex gap-2">
+        <input
+          type="password"
+          value={adminKey}
+          onChange={(e) => setAdminKey(e.target.value)}
+          placeholder="Admin key"
+          aria-label="Admin key for pausing"
+          autoComplete="off"
+          className="min-w-0 flex-1 rounded-xl border border-lav-200 px-3 py-2 text-sm"
+        />
+        <button onClick={toggle} disabled={!adminKey || working || !st?.ok} className={st?.paused ? BTN_PRIMARY : `${BTN_SECONDARY} border-rose-300 text-rose-700`}>
+          {working && <Spinner />}
+          {st?.paused ? "Resume sending" : "Pause all sending"}
+        </button>
       </div>
     </section>
   );
@@ -946,6 +1026,9 @@ function DraftCard({
 
       {sent && d.delivery_note && <p className={`mt-3 text-sm font-semibold ${sim ? "text-violet-700" : "text-emerald-700"}`}>✓ {d.delivery_note}</p>}
       {d.state === "Failed" && d.last_error && <p className="mt-3 text-sm text-rose-700">Send failed: {d.last_error} You can retry.</p>}
+      {d.state === "Held" && (
+        <p className="mt-3 text-sm text-amber-800">Held: test mode is on and this address is not on TEST_ALLOWLIST, so it was not sent.</p>
+      )}
       {d.blocked_reason && <p className="mt-3 text-sm text-stone-500">{d.blocked_reason}</p>}
 
       {!sent && !d.blocked_reason && (

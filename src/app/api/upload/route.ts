@@ -2,10 +2,12 @@
 // Accepts multipart/form-data (any field name; the first file is used) or the raw file as the request body.
 import { json, safe } from "@/lib/api";
 import { createBatch } from "@/lib/batches";
+import { processOutbox } from "@/lib/send";
 import { batchView } from "@/lib/view";
 import { parseWorkbook } from "@/lib/workbook";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const MAX_BYTES = 4 * 1024 * 1024;
 
@@ -35,7 +37,10 @@ export const POST = safe(async (req: Request) => {
   }
 
   const parsed = await parseWorkbook(bytes, fileName);
-  const { batchId } = await createBatch(parsed, fileName, "real");
+  const { batchId, ok } = await createBatch(parsed, fileName, "real");
+  // Automatic sending (Gmail automation). Pause, test mode and the other safety rules decide what actually goes out.
+  // A sending problem never fails the upload: the emails stay queued and the timer retries.
+  if (ok) await processOutbox(batchId).catch((err) => console.error("send after upload failed", err));
   // 200 even for a rejected file: the request was handled; ok=false and errors[] explain why.
   return json(await batchView(batchId));
 });

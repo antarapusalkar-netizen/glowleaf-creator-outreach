@@ -1,23 +1,25 @@
-// Applies db/schema.sql to DATABASE_URL. Safe to run repeatedly.
+// Applies db/schema.sql to DATABASE_URL over HTTPS (same driver as the app), one statement at a time.
+// Every statement is written to be safe to run again.
 import "dotenv/config";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Pool } from "@neondatabase/serverless";
+import { neon } from "@neondatabase/serverless";
 
 async function main() {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL is not set (copy .env.example to .env)");
-  const sql = readFileSync(join(process.cwd(), "db", "schema.sql"), "utf8");
-  const pool = new Pool({ connectionString: url });
-  try {
-    await pool.query(sql);
-    const { rows } = await pool.query(
-      "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name",
-    );
-    console.log("Schema applied. Tables:", rows.map((r) => r.table_name).join(", "));
-  } finally {
-    await pool.end();
-  }
+  const sql = neon(url);
+  const text = readFileSync(join(process.cwd(), "db", "schema.sql"), "utf8")
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("--"))
+    .join("\n");
+  const statements = text
+    .split(/;\s*(?:\n|$)/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const stmt of statements) await sql.query(stmt);
+  const rows = await sql.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name");
+  console.log(`Schema applied (${statements.length} statements). Tables:`, rows.map((r) => r.table_name).join(", "));
 }
 
 main().catch((err) => {

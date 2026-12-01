@@ -3,7 +3,7 @@ import { neon, neonConfig } from "@neondatabase/serverless";
 
 const TIMEOUT_MS = 15000;
 
-// Neon can take a few seconds to wake up. Every query's HTTP call gets a timeout and ONE retry
+// Neon can take a few seconds to wake up. Every query's HTTP call gets a timeout and up to TWO retries
 // when the connection itself fails (the query never reached the database).
 neonConfig.fetchFunction = async (url: string, init: RequestInit = {}) => {
   for (let attempt = 1; ; attempt++) {
@@ -12,8 +12,8 @@ neonConfig.fetchFunction = async (url: string, init: RequestInit = {}) => {
     try {
       return await fetch(url, { ...init, signal });
     } catch (err) {
-      if (attempt >= 2) throw err;
-      await new Promise((r) => setTimeout(r, 1000));
+      if (attempt >= 3) throw err;
+      await new Promise((r) => setTimeout(r, 1000 * attempt));
     }
   }
 };

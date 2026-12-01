@@ -1,4 +1,4 @@
-// POST /api/emails/:id/send — the Send button. Delivers to TEST_EMAIL only. Safe to click twice.
+// POST /api/emails/:id/send — send (or retry) one email now via Gmail. Pause and test mode still apply. Safe to click twice.
 import { json, safe } from "@/lib/api";
 import { isUuid } from "@/lib/ids";
 import { sendDraft } from "@/lib/send";

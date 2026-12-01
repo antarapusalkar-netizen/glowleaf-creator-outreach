@@ -4,8 +4,9 @@ import { loadBatch } from "./batches";
 import { summaryLines } from "./emails";
 import { describe, isSettled, type FinalStatus, type InvitationState, type Status } from "./rules";
 import { blockedReason } from "./send";
+import { appState } from "./settings";
 
-const LABEL = { draft: "Draft", sent: "Sent", failed: "Failed" } as const;
+const LABEL = { draft: "Draft", sent: "Sent", failed: "Failed", held: "Held" } as const;
 
 export async function batchView(batchId: string) {
   const data = await loadBatch(batchId);
@@ -31,7 +32,9 @@ export async function batchView(batchId: string) {
           ? null
           : simulated
             ? `SIMULATED: marked as sent, nothing delivered (would go to ${e.to_address})`
-            : `Delivered to test inbox, would go to ${e.to_address}`,
+            : e.gmail_message_id
+              ? `Sent via Gmail to ${e.delivered_to ?? e.to_address}`
+              : `Delivered to test inbox, would go to ${e.to_address}`, // older uploads sent before Gmail automation
       delivered_to: e.delivered_to as string | null,
       sent_at: e.sent_at,
       last_error: e.last_error as string | null,
@@ -109,6 +112,7 @@ export async function batchView(batchId: string) {
   return {
     ok: batch.is_valid as boolean,
     simulated,
+    automation: { ...(await appState()), automated: batch.automated as boolean },
     results,
     timeline: Object.fromEntries(Object.entries(timeline).map(([k, v]) => [k, v.map(({ at, type, text }) => ({ at, type, text }))])),
     failed_replies,
