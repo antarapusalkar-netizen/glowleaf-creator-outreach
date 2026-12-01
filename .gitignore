@@ -45,3 +45,6 @@ next-env.d.ts
 
 # local preview config
 .claude/
+
+# demo video (large; share it via Drive/YouTube instead)
+/demo/
