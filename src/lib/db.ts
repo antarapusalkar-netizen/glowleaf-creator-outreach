@@ -1,5 +1,10 @@
 // Single place that talks to Neon. All app state lives in Postgres; nothing is kept in memory.
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { neon, neonConfig } from "@neondatabase/serverless";
+
+// Node gives each of the database's network addresses only 250 ms to answer by default. From far away (e.g. a laptop
+// in India to the US database) that is too short and connections fail with ETIMEDOUT. 2 s fixes it; harmless on Vercel.
+setDefaultAutoSelectFamilyAttemptTimeout(2000);
 
 const TIMEOUT_MS = 15000;
 

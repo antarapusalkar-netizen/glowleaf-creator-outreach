@@ -140,3 +140,22 @@ CREATE TABLE IF NOT EXISTS app_state (
 INSERT INTO app_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 -- Only uploads made after Gmail automation was switched on are sent/checked automatically; older uploads stay as they were.
 ALTER TABLE batches ADD COLUMN IF NOT EXISTS automated boolean NOT NULL DEFAULT false;
+
+-- Gmail step 3: reading replies. Every Gmail message the app looks at is recorded once (primary key = Gmail ID),
+-- so nothing is ever processed twice. outcome: reply / own / auto_reply / bounce / unmatched / empty / not_exact.
+ALTER TABLE replies DROP CONSTRAINT IF EXISTS replies_source_check;
+ALTER TABLE replies ADD CONSTRAINT replies_source_check CHECK (source IN ('manual', 'simulated', 'email'));
+CREATE TABLE IF NOT EXISTS gmail_messages (
+  gmail_message_id  text PRIMARY KEY,
+  batch_id          uuid REFERENCES batches(id) ON DELETE CASCADE,
+  invite_id         text,
+  thread_id         text,
+  from_address      text,
+  subject           text,
+  snippet           text,
+  outcome           text NOT NULL,
+  via               text,
+  seen_at           timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS gmail_messages_batch_idx ON gmail_messages (batch_id, outcome);
+ALTER TABLE invitations ADD COLUMN IF NOT EXISTS delivery_problem text;

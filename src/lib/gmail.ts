@@ -55,8 +55,8 @@ function findPart(p: Part | undefined, mime: string): string | null {
 
 const htmlToText = (h: string) =>
   h
-    .replace(/<(br|\/p|\/div|\/blockquote)[^>]*>/gi, "\n")
-    .replace(/<blockquote[\s\S]*?<\/blockquote>/gi, "")
+    .replace(/<blockquote[\s\S]*?<\/blockquote>/gi, "") // quoted earlier email
+    .replace(/<(br|\/p|\/div)[^>]*>/gi, "\n")
     .replace(/<[^>]+>/g, "")
     .replace(/&nbsp;/g, " ")
     .replace(/&amp;/g, "&")

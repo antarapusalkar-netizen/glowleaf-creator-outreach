@@ -75,6 +75,7 @@ export async function batchView(batchId: string) {
       status: i.status as string,
       status_text: describe(state, unsent),
       agreed_fee: i.agreed_fee as number | null,
+      delivery_problem: (i.delivery_problem as string | null) ?? null,
     };
   });
 
@@ -82,7 +83,7 @@ export async function batchView(batchId: string) {
 
   // Timeline per invitation: creator replies, every decision/event with its reason, and every email drafted.
   // rank keeps reply → decision → drafted email in order when they share a timestamp.
-  const source = (s: string) => (s === "simulated" ? "SIMULATED reply" : "Reply pasted in Reply tester");
+  const source = (s: string) => (s === "simulated" ? "SIMULATED reply" : s === "email" ? "Email reply" : "Reply pasted in Reply tester");
   const timeline: Record<string, { at: string; rank: number; type: string; text: string }[]> = {};
   const add = (inviteId: string | null, at: string, rank: number, type: string, text: string) => {
     if (!inviteId) return;
@@ -94,6 +95,18 @@ export async function batchView(batchId: string) {
   for (const list of Object.values(timeline)) {
     list.sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime() || a.rank - b.rank);
   }
+
+  // Messages in the app's conversations that were not from the creator (the app did not act on them).
+  const unmatched = (await getSql()`
+    SELECT gmail_message_id, invite_id, from_address, subject, snippet, seen_at FROM gmail_messages
+    WHERE batch_id = ${batchId} AND outcome = 'unmatched' ORDER BY seen_at`).map((u) => ({
+    gmail_message_id: u.gmail_message_id as string,
+    invite_id: u.invite_id as string,
+    from: u.from_address as string,
+    subject: u.subject as string | null,
+    snippet: u.snippet as string | null,
+    seen_at: u.seen_at as string,
+  }));
 
   // Replies whose OpenAI reading failed and can be retried.
   const failed_replies = replies
@@ -116,6 +129,7 @@ export async function batchView(batchId: string) {
     results,
     timeline: Object.fromEntries(Object.entries(timeline).map(([k, v]) => [k, v.map(({ at, type, text }) => ({ at, type, text }))])),
     failed_replies,
+    unmatched,
     batch: {
       id: batch.id as string,
       file_name: batch.file_name as string,

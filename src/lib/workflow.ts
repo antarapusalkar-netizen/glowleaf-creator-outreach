@@ -105,7 +105,7 @@ export async function handleReply(
   batchId: string,
   inviteId: string,
   body: string,
-  source: "manual" | "simulated",
+  source: "manual" | "simulated" | "email",
   classifier: Classifier = openAIClassifier,
 ): Promise<ReplyResult> {
   const text = (body ?? "").trim();

@@ -13,6 +13,7 @@ type StatusRow = {
   status: string;
   status_text: string;
   agreed_fee: number | null;
+  delivery_problem?: string | null;
 };
 type Draft = {
   id: string;
@@ -39,6 +40,7 @@ type View = {
   results: { ready: boolean; text: string | null };
   timeline: Record<string, TimelineEntry[]>;
   failed_replies: { id: string; invite_id: string; body: string; error: string }[];
+  unmatched?: { gmail_message_id: string; invite_id: string; from: string; subject: string | null; snippet: string | null; seen_at: string }[];
 };
 type BatchItem = { id: string; file_name: string; uploaded_at: string; mode: string; valid: boolean };
 type Notice = { tone: "ok" | "error" | "info"; text: string } | null;
@@ -458,6 +460,22 @@ export default function Dashboard() {
                         </ul>
                       </section>
 
+                      {/* Unmatched: messages in our conversations that were not from the creator (not acted on) */}
+                      {(view.unmatched?.length ?? 0) > 0 && (
+                        <section className="card anim-rise p-6" data-testid="unmatched">
+                          <h2 className="text-lg font-bold text-lav-900">Unmatched ({view.unmatched!.length})</h2>
+                          <p className="text-sm text-stone-500">These arrived in a creator conversation but not from the creator, so the app did not act on them. Handle them yourself.</p>
+                          <ul className="mt-3 space-y-2">
+                            {view.unmatched!.map((u) => (
+                              <li key={u.gmail_message_id} className="rounded-xl bg-amber-50 px-3 py-2 text-sm">
+                                <span className="font-mono text-xs">{u.invite_id}</span> · <b className="break-all">{u.from}</b> · {fmtTime(u.seen_at)}
+                                {u.snippet && <p className="mt-1 italic text-stone-600">&quot;{u.snippet}&quot;</p>}
+                              </li>
+                            ))}
+                          </ul>
+                        </section>
+                      )}
+
                       {/* Reply tester (real uploads only) */}
                       {!sim && (
                         <ReplyTester
@@ -765,6 +783,7 @@ function StatusItem({
         <span className="w-24 text-right text-sm font-semibold tabular-nums text-lav-900">{fmtFee(s.agreed_fee)}</span>
       </div>
       <p className="mt-2 text-sm text-stone-700">{s.status_text}</p>
+      {s.delivery_problem && <p className="mt-1 rounded-lg bg-rose-50 px-2 py-1 text-sm text-rose-800">⚠ {s.delivery_problem}</p>}
       <div className="mt-2 flex flex-wrap gap-2">
         <button onClick={() => setOpen((o) => !o)} className="btn rounded-lg px-2.5 py-1 text-xs font-semibold text-lav-700 hover:bg-lav-100" aria-expanded={open}>
           {open ? "Hide timeline" : `Timeline (${timeline.length})`}
