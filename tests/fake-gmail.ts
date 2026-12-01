@@ -1,7 +1,7 @@
 // An in-memory Gmail for tests. Records what the app sends; tests add creator replies, auto-replies and bounces.
 import type { GmailClient, GmailMessage } from "@/lib/gmail";
 
-export type SentMail = { id: string; threadId: string; to: string; subject: string; text: string; inReplyTo: string | null; requestedThread: string | null };
+export type SentMail = { rawFrom: string | null; id: string; threadId: string; to: string; subject: string; text: string; inReplyTo: string | null; requestedThread: string | null };
 
 let counter = 0;
 const nextId = (p: string) => `${p}${++counter}-${Date.now().toString(36)}`;
@@ -44,8 +44,8 @@ export class FakeGmail implements GmailClient {
     const id = nextId("sent-");
     const tid = threadId ?? nextId("thread-");
     const messageId = `<${id}@mail.gmail.com>`;
-    this.add({ id, threadId: tid, labelIds: ["SENT"], headers: { from: `Glowleaf Skincare <${this.email}>`, to: d.headers["to"], subject: d.subject, "message-id": messageId }, text: d.text });
-    this.sent.push({ id, threadId: tid, to: d.headers["to"], subject: d.subject, text: d.text, inReplyTo: d.headers["in-reply-to"] ?? null, requestedThread: threadId ?? null });
+    this.add({ id, threadId: tid, labelIds: ["SENT"], headers: { from: this.email, to: d.headers["to"], subject: d.subject, "message-id": messageId }, text: d.text });
+    this.sent.push({ rawFrom: d.headers["from"] ?? null, id, threadId: tid, to: d.headers["to"], subject: d.subject, text: d.text, inReplyTo: d.headers["in-reply-to"] ?? null, requestedThread: threadId ?? null });
     return { id, threadId: tid };
   }
 

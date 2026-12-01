@@ -77,7 +77,7 @@ export async function sendDraft(emailId: string, getGmail: GmailFactory = defaul
   let sent: { id: string; threadId: string };
   try {
     const gmail = await getGmail();
-    sent = await gmail.send(buildRaw({ from: gmail.email, to: claimed.to_address, subject: claimed.subject, text: claimed.body, inReplyTo }), threadId);
+    sent = await gmail.send(buildRaw({ to: claimed.to_address, subject: claimed.subject, text: claimed.body, inReplyTo }), threadId);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error while sending.";
     await sql.transaction([

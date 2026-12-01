@@ -74,6 +74,8 @@ describe.skipIf(!process.env.DATABASE_URL)("step 2: sending through Gmail", { ti
     expect(g.sent).toHaveLength(1);
     expect(g.sent[0]).toMatchObject({ to: "riya.kapoor@example.com", subject: "[INV-001] Collaboration offer", requestedThread: null });
     expect(g.sent[0].text).toContain("Rs 10,000");
+    expect(g.sent[0].rawFrom).toBeNull(); // no sender name of our own: Gmail uses the account's own name
+    expect(g.sent[0].text).toContain("Glowleaf Skincare"); // the brand stays in the sign-off
     const [row] = await getSql()`SELECT gmail_thread_id, gmail_message_id, state FROM emails WHERE batch_id = ${b} AND kind = 'offer'`;
     expect(row).toMatchObject({ state: "sent", gmail_thread_id: g.sent[0].threadId, gmail_message_id: g.sent[0].id });
     expect(await offerOf(b)).toMatchObject({ state: "Sent", delivery_note: "Sent via Gmail to riya.kapoor@example.com" });

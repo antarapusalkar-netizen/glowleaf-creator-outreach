@@ -26,9 +26,10 @@ export interface GmailClient {
 // ---------- building an email ----------
 const encodeHeader = (v: string) => (/^[\x20-\x7e]*$/.test(v) ? v : `=?UTF-8?B?${Buffer.from(v, "utf8").toString("base64")}?=`);
 
-export function buildRaw(m: { from: string; to: string; subject: string; text: string; inReplyTo?: string | null }): string {
+// No From header on purpose: Gmail fills it with the connected account's own name and address, exactly like an email
+// written by hand. A brand name on a personal address ("Glowleaf Skincare <someone@school>") looks spoofed to spam filters.
+export function buildRaw(m: { to: string; subject: string; text: string; inReplyTo?: string | null }): string {
   const headers = [
-    `From: Glowleaf Skincare <${m.from}>`,
     `To: ${m.to}`,
     `Subject: ${encodeHeader(m.subject)}`,
     "MIME-Version: 1.0",
