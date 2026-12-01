@@ -3,6 +3,7 @@
 import "dotenv/config";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { POST as repliesPOST } from "@/app/api/replies/route";
+import { POST as sendingPOST } from "@/app/api/sending/route";
 import { POST as uploadPOST } from "@/app/api/upload/route";
 import { getSql } from "@/lib/db";
 import { setPaused } from "@/lib/settings";
@@ -79,6 +80,16 @@ describe.skipIf(!process.env.DATABASE_URL)("routes: upload endpoint and Reply te
     const { status, json } = await upload(new Uint8Array(await GOOD[0].build()), { "content-type": "application/octet-stream", "x-file-name": "raw.xlsx" });
     expect(status).toBe(200);
     expect(json).toMatchObject({ ok: true, batch: { file_name: "raw.xlsx" } });
+  });
+
+  it("Pause / Resume works without any key; a bad body is refused with a clear message", async () => {
+    const post = (body: unknown) => sendingPOST(new Request("http://x/api/sending", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+    const paused = await post({ paused: true });
+    expect(paused.status).toBe(200);
+    expect(await paused.json()).toMatchObject({ ok: true, paused: true });
+    const resumed = await post({ paused: false });
+    expect(await resumed.json()).toMatchObject({ ok: true, paused: false });
+    expect((await post({ paused: "yes" })).status).toBe(400);
   });
 
   it("Reply tester is REFUSED on a real upload in live mode; nothing is stored or changed", async () => {

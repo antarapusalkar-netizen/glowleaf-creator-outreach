@@ -95,7 +95,7 @@ Before Gmail automation, nothing was sent automatically: a person clicked **Send
 ## Gmail automation (real emails)
 The professor asked for real emails: creators in the uploaded sheet are emailed through **Gmail**, their email replies are read, and the app answers **automatically** by the same rules (fee rules, one clarification, one reminder, escalations to the manager, one summary). This replaces the earlier "click Send, deliver to TEST_EMAIL" design (see CLAUDE.md).
 
-**Safety (in this order):** SIMULATED uploads never send → a creator who asked not to be emailed is never emailed → **Pause all sending** holds everything (admin key) → **test mode (default)** only emails addresses on `TEST_ALLOWLIST`; everything else is **Held**. Live mode needs `SEND_MODE=live`, set only after the owner says "go live". Uploads made before the automation existed are never sent.
+**Safety (in this order):** SIMULATED uploads never send → a creator who asked not to be emailed is never emailed → **Pause all sending** holds everything (no key needed; the page asks to confirm) → **test mode (default)** only emails addresses on `TEST_ALLOWLIST`; everything else is **Held**. Live mode needs `SEND_MODE=live`, set only after the owner says "go live". Uploads made before the automation existed are never sent.
 
 **How it runs**
 1. **Connect Gmail** once on the dashboard (admin key → Google sign-in → allow send + read). The token is stored encrypted.
@@ -123,7 +123,7 @@ The professor asked for real emails: creators in the uploaded sheet are emailed 
 ```
 A rejected file also returns 200, with `"ok": false`, `errors: [{ "sheet", "row", "column", "problem" }]`, and no statuses or drafts. No file attached → 400; file over 4 MB → 413; database unreachable → 503; all as JSON with a `message`.
 
-Automation endpoints: `GET /api/google/status`, `POST /api/google/connect` `{adminKey}`, `GET /api/sending`, `POST /api/sending` `{adminKey, paused}`, `POST /api/check` (dashboard), `GET|POST /api/cron/tick` (timer, needs `CRON_SECRET`). `PATCH /api/batches/:id` takes `{ reminder_wait_minutes, no_reply_wait_minutes }`.
+Automation endpoints: `GET /api/google/status`, `POST /api/google/connect` `{adminKey}`, `GET /api/sending`, `POST /api/sending` `{paused}`, `POST /api/check` (dashboard), `GET|POST /api/cron/tick` (timer, needs `CRON_SECRET`). `PATCH /api/batches/:id` takes `{ reminder_wait_minutes, no_reply_wait_minutes }`.
 
 Other endpoints: `GET /api/batches`, `GET /api/batches/:id` (same shape, plus `simulated`, `results`, `timeline`, `failed_replies`), `PATCH /api/batches/:id` with `{ "reminder_wait_minutes": 60 }`, `POST /api/batches/:id/remind` with `{ "inviteId": "INV-001" }`, `POST /api/emails/:id/send`, `PATCH /api/emails/:id` with `{ "body": "…" }`, `POST /api/batches/:id/send-all`, `POST /api/replies` with `{ "batchId", "inviteId", "body" }`, `POST /api/replies/:id/retry`, `POST /api/simulate`.
 
@@ -167,7 +167,7 @@ npm run dev
 | `TEST_EMAIL`, `RESEND_FROM` | Legacy (Resend era). No longer used for sending. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth client (Web application) for the Gmail account that sends and reads. |
 | `GMAIL_TOKEN_KEY` | 32 random bytes (base64) used to encrypt the Gmail refresh token in the database. |
-| `ADMIN_SECRET` | Required to click **Connect Gmail** and **Pause/Resume sending** (the app has no login). |
+| `ADMIN_SECRET` | Required to click **Connect Gmail** (the app has no login). Pause/Resume needs no key. |
 | `TEST_ALLOWLIST` | Test mode: the only addresses that get real email (comma-separated). Everything else is Held. |
 | `SEND_MODE` | Empty = test mode (default). `live` only after the owner says "go live". |
 | `CRON_SECRET` | Secret the timer sends as `Authorization: Bearer …` to `/api/cron/tick`. |
