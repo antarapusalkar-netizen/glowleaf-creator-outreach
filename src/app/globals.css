@@ -1,43 +1,92 @@
 @import "tailwindcss";
 
-/* Soft lavender palette. lav-* is used across the dashboard. */
+/* ---------------------------------------------------------------------------------------------
+   Glowleaf theme. Swap the colours here; everything on the page uses these variables.
+   Dark, futuristic: near-black navy, mint glow, warm coral for escalations and errors.
+   --------------------------------------------------------------------------------------------- */
+:root {
+  --bg: #060a17; /* page background (near-black navy) */
+  --bg-2: #0b1430; /* gradient partner */
+  --panel: rgb(16 24 46 / 0.72); /* glass cards */
+  --panel-solid: #111a33;
+  --line: rgb(94 234 212 / 0.16); /* card borders */
+  --fg: #e8eef8; /* main text */
+  --muted: #a3b1c9; /* secondary text (≥ 7:1 on the background) */
+  --mint: #5eead4; /* glow accent */
+  --mint-strong: #2dd4bf;
+  --coral: #ff8a7a; /* escalations, errors */
+  --amber: #fbbf6a; /* held, no response */
+  --sky: #7cc4ff; /* waiting */
+  --slate: #94a3b8; /* declined */
+  --violet: #c4b5fd; /* SIMULATED */
+  --on-mint: #04201c; /* text on mint buttons */
+}
+
 @theme inline {
   --font-sans: var(--font-jakarta), system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
-  --color-lav-50: #f7f5fe;
-  --color-lav-100: #efeafd;
-  --color-lav-200: #e2d9fa;
-  --color-lav-300: #cbb9f2;
-  --color-lav-400: #a98ae6;
-  --color-lav-500: #8b63d9;
-  --color-lav-600: #6f45c6;
-  --color-lav-700: #5a35a8;
-  --color-lav-800: #452985;
-  --color-lav-900: #2b1a55;
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-panel-solid: var(--panel-solid);
+  --color-line: var(--line);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-mint: var(--mint);
+  --color-mint-strong: var(--mint-strong);
+  --color-coral: var(--coral);
+  --color-amber: var(--amber);
+  --color-sky: var(--sky);
+  --color-slate: var(--slate);
+  --color-violet: var(--violet);
+  --color-on-mint: var(--on-mint);
 }
 
 html {
   scroll-behavior: smooth;
+  color-scheme: dark;
 }
 
 body {
-  background: #f5f3fc;
-  color: #1f1a2e;
+  background:
+    radial-gradient(900px 500px at 50% -120px, rgb(45 212 191 / 0.16), transparent 70%),
+    radial-gradient(700px 500px at 100% 100%, rgb(255 138 122 / 0.07), transparent 70%),
+    linear-gradient(180deg, var(--bg), var(--bg-2));
+  background-attachment: fixed;
+  color: var(--fg);
   font-family: var(--font-jakarta), system-ui, sans-serif;
+  min-height: 100vh;
 }
 
-/* Sections reached from the sidebar should not hide under the phone top bar. */
-section[id] {
-  scroll-margin-top: 5rem;
+::selection {
+  background: rgb(94 234 212 / 0.3);
 }
 
-.card {
-  background: #fff;
+/* Glass card with a soft glow border */
+.glass {
+  background: var(--panel);
+  border: 1px solid var(--line);
   border-radius: 1.25rem;
-  box-shadow: 0 1px 2px rgb(43 26 85 / 0.04), 0 8px 24px -12px rgb(43 26 85 / 0.18);
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.02) inset,
+    0 10px 40px -18px rgb(45 212 191 / 0.35);
+  backdrop-filter: blur(12px);
 }
 
-/* Cards slide up on load. Opacity never drops below 0.85, so text is always readable. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------------- Animations (all light; all switched off for prefers-reduced-motion) ---------------- */
+
+/* Cards slide up. Opacity never goes below 0.85, so text is always readable. */
 @keyframes rise {
   from {
     transform: translateY(10px);
@@ -52,7 +101,7 @@ section[id] {
   animation: rise 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
-/* Progress bars and chart bars grow to their value; later changes ease. */
+/* Bars grow to their value (transform only: no layout shift). */
 @keyframes grow-x {
   from {
     transform: scaleX(0);
@@ -65,32 +114,93 @@ section[id] {
 }
 .anim-bar-x {
   transform-origin: left;
-  animation: grow-x 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation: grow-x 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both;
   transition: width 0.6s ease;
 }
 .anim-bar-y {
   transform-origin: bottom;
-  animation: grow-y 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation: grow-y 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both;
   transition: height 0.6s ease;
 }
 
-/* Buttons: hover lift, press shrink. */
+/* Count-up numbers. The REAL number is always in the page text (sr-only); only these digits animate. */
+@property --n {
+  syntax: "<integer>";
+  inherits: false;
+  initial-value: 0;
+}
+@keyframes countup {
+  from {
+    --n: 0;
+  }
+}
+.countup {
+  counter-reset: n var(--n);
+  animation: countup 0.9s ease-out both;
+  font-variant-numeric: tabular-nums;
+  display: inline-block;
+  min-width: 2ch;
+}
+.countup::after {
+  content: counter(n);
+}
+
+/* Status badges change colour smoothly */
+.badge {
+  transition: background-color 0.4s ease, color 0.4s ease, box-shadow 0.4s ease;
+}
+
+/* Brand: soft pulsing mint glow */
+@keyframes glow-pulse {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 6px rgb(94 234 212 / 0.45));
+  }
+  50% {
+    filter: drop-shadow(0 0 16px rgb(94 234 212 / 0.85));
+  }
+}
+.brand-glow {
+  animation: glow-pulse 3.2s ease-in-out infinite;
+}
+
+/* Step tracker: an in-progress step pulses */
+@keyframes ring-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgb(94 234 212 / 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 10px rgb(94 234 212 / 0);
+  }
+}
+.step-pulse {
+  animation: ring-pulse 1.6s ease-out infinite;
+}
+
+/* Buttons: glow on hover, press-in on click (transform only, no layout shift) */
 .btn {
-  transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+  transition: transform 0.15s ease, box-shadow 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
 .btn:hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: 0 6px 16px -8px rgb(90 53 168 / 0.45);
+  box-shadow: 0 0 0 1px rgb(94 234 212 / 0.5), 0 0 22px -2px rgb(94 234 212 / 0.55);
 }
 .btn:active:not(:disabled) {
-  transform: translateY(0) scale(0.97);
-  box-shadow: none;
+  transform: scale(0.97);
 }
 .btn:disabled {
   cursor: not-allowed;
 }
+.btn:focus-visible,
+a:focus-visible,
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
 
-/* Loading: small spinner inside buttons and a thin strip at the top of the page. */
+/* Loading: spinning leaf in buttons + a thin mint strip at the top of the page */
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -98,13 +208,16 @@ section[id] {
 }
 .spinner {
   display: inline-block;
-  width: 0.9em;
-  height: 0.9em;
+  width: 0.95em;
+  height: 0.95em;
   border-radius: 9999px;
   border: 2px solid currentColor;
   border-right-color: transparent;
   animation: spin 0.7s linear infinite;
   vertical-align: -0.12em;
+}
+.leaf-spin {
+  animation: spin 1.4s linear infinite;
 }
 @keyframes strip {
   from {
@@ -120,18 +233,59 @@ section[id] {
   height: 3px;
   overflow: hidden;
   z-index: 50;
-  background: var(--color-lav-200);
+  background: rgb(94 234 212 / 0.12);
+  pointer-events: none;
 }
 .loading-strip::after {
   content: "";
   display: block;
   width: 40%;
   height: 100%;
-  background: var(--color-lav-600);
+  background: linear-gradient(90deg, transparent, var(--mint), transparent);
   animation: strip 1.1s ease-in-out infinite;
 }
 
-/* Respect reduced motion: no animation, no smooth scrolling. Everything is shown immediately. */
+/* Celebration when everything is settled and the summary is out: confetti falls once, then vanishes.
+   Fixed overlay, pointer-events none: never covers clicks, never shifts the layout. */
+@keyframes confetti-fall {
+  0% {
+    transform: translate3d(0, -20px, 0) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--dx, 0px), 105vh, 0) rotate(var(--rot, 540deg));
+    opacity: 0;
+  }
+}
+.confetti {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 40;
+}
+.confetti i {
+  position: absolute;
+  top: 0;
+  width: 8px;
+  height: 14px;
+  border-radius: 2px;
+  opacity: 0;
+  animation: confetti-fall 2.6s cubic-bezier(0.25, 0.6, 0.4, 1) forwards;
+}
+@keyframes burst {
+  0% {
+    box-shadow: 0 0 0 0 rgb(94 234 212 / 0.7);
+  }
+  100% {
+    box-shadow: 0 0 0 28px rgb(94 234 212 / 0);
+  }
+}
+.glow-burst {
+  animation: burst 1.2s ease-out 2;
+}
+
+/* Respect reduced motion: no animation, no smooth scroll. Everything shows immediately at its final value. */
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -141,5 +295,8 @@ section[id] {
   *::after {
     animation: none !important;
     transition: none !important;
+  }
+  .confetti {
+    display: none;
   }
 }
