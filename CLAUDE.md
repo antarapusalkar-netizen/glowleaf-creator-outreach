@@ -61,17 +61,18 @@ No email is sent automatically. Every email the system would send appears on the
   ```
 - "Settled" means the status is decided, not that an email was sent. The summary is drafted once, never duplicated, even if the check runs twice.
 
-## HOW REPLIES ENTER THE APP
-Real creator inboxes are not part of grading. Replies enter through (a) a "Reply tester" screen where the user pastes a creator's reply for a chosen invitation, and (b) a "Simulation mode" button, clearly labelled SIMULATED everywhere it shows, that feeds sample replies (agree, ask for more, above-max, exclusivity, unclear, silence) so the full flow appears quickly. Simulated results must never be mixed with real ones. Reminder wait time is adjustable, with a "Send reminder now" button.
+## HOW REPLIES ENTER THE APP (updated 2026-12-01 for Gmail automation)
+Real creator replies arrive **by email** and are read automatically on every check (see GMAIL AUTOMATION). Two extra ways remain: (a) the **Reply tester** (paste a reply for a chosen invitation) — only in test mode or on SIMULATED uploads, so pasted text can never email a real creator; (b) **Simulation mode**, clearly labelled SIMULATED everywhere, feeding sample replies (agree, ask for more, above-max, exclusivity, unclear, silence); it never sends. Simulated results are never mixed with real ones. Two adjustable waits (reminder; no reply after the reminder), plus a "Send reminder now" button.
+_Original text (replaced): "Real creator inboxes are not part of grading. Replies enter through (a) a Reply tester … and (b) a Simulation mode …"_
 
 ## FEATURES (core first; extras must never touch core logic)
-Core: file validation, offer drafts, reply handling, escalation drafts, summary draft, human Send.
-Extras in this order: (1) live status board, one row per invitation in plain English; (2) per-invitation timeline of every email with the reason for each decision (e.g. "asked 13,000, max 14,000, so agreed"); (3) plain-language file errors; (4) results download/copy in the exact summary format; (5) before/after panel using ONLY real timestamps captured by the app, no invented numbers.
+Core: file validation, offers, reply handling, escalations, the one summary, all sent automatically through Gmail (test mode / Pause / go-live safety). _(Originally: "human Send"; replaced by Gmail automation.)_
+Extras in this order (5 was skipped by the user's decision): (1) live status board, one row per invitation in plain English; (2) per-invitation timeline of every email with the reason for each decision (e.g. "asked 13,000, max 14,000, so agreed"); (3) plain-language file errors; (4) results download/copy in the exact summary format; (5) before/after panel using ONLY real timestamps captured by the app, no invented numbers.
 
-UI: one page, modern and polished, easy for a non-technical manager: one upload button, clear progress, status board, drafts below. Also expose the upload as a plain HTTP endpoint returning structured JSON (statuses, errors, drafts), as the user doesn't know whether the grader reads the screen or a response (assumption, marked as such in README).
+UI: one page, modern and polished, easy for a non-technical manager: one upload button, clear progress, status board, emails below (Draft / Sent / Failed / Held). Also expose the upload as a plain HTTP endpoint returning structured JSON (statuses, errors, drafts), as the user doesn't know whether the grader reads the screen or a response (assumption, marked as such in README).
 
 ## STACK AND RULES
-Next.js on Vercel, Neon Postgres (all state in the database, nothing in memory, every action safe to repeat), OpenAI, Resend, GitHub public repo. The app is a public link with no login. Keep secrets in env vars (OPENAI_API_KEY, RESEND_API_KEY, DATABASE_URL, TEST_EMAIL), never in the repo. Short README and a .env.example. Keep code simple and clean; the repo must match what is deployed.
+Next.js on Vercel, Neon Postgres (all state in the database, nothing in memory, every action safe to repeat), OpenAI, **Gmail API (OAuth)** for sending and reading, an outside timer (cron-job.org) plus Vercel daily cron, GitHub public repo. The app is a public link with no login. Keep secrets in env vars (DATABASE_URL, OPENAI_API_KEY, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GMAIL_TOKEN_KEY, ADMIN_SECRET, CRON_SECRET; settings TEST_ALLOWLIST, SEND_MODE), never in the repo. _(Resend, RESEND_API_KEY and TEST_EMAIL were used before Gmail automation and are no longer used for sending.)_ Short README and a .env.example. Keep code simple and clean; the repo must match what is deployed.
 
 ## DECISIONS CONFIRMED BY THE USER (2026-11-30)
 1. **Database:** a new Neon project "glowleaf-outreach" created in the user's connected Neon account. DATABASE_URL lives only in local `.env` / Vercel env.
