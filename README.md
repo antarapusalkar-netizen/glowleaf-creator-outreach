@@ -2,13 +2,18 @@
 
 MESA Term 2 mid-term. The brand manager uploads one Excel file of creators and invitations. The app drafts every offer, handles replies under fixed fee rules, escalates what needs a human, and drafts one summary when every invitation is settled. **No email is sent until a human clicks Send.**
 
-> Status: **Phase 6 (Reply tester, Simulation, timeline, results, reminder controls) done.** Later sections are placeholders, filled in as each phase is built and tested.
-
-- Live app: https://glowleaf-creator-outreach-delta.vercel.app
-- Demo video: _TBD_
+- **Live app (no login):** https://glowleaf-creator-outreach-delta.vercel.app
+- Demo video: _to be added_
 
 ## How it works
-_TBD (phases 2-6)._
+1. **Upload** the Excel file. The file is checked first (Step 0). If anything is wrong, the page lists every problem by sheet and row, and **no email is drafted**.
+2. For a valid file, one **offer draft** per invitation is created at the creator's `standard_fee`.
+3. A person reviews each draft and clicks **Send** (or **Send all**). For this exam, emails go to `TEST_EMAIL` only.
+4. **Replies** come in through the Reply tester (or Simulation mode). OpenAI only labels the reply; plain code applies the fee and reply rules and drafts the next email: a confirmation, a revised offer at max, a clarification, a polite no, or an escalation to the manager.
+5. With **no reply**, one reminder is drafted after the wait time; still nothing means NO_RESPONSE.
+6. When **every** invitation is settled (CONFIRMED / DECLINED / NO_RESPONSE / ESCALATED), **one** summary email is drafted for the manager, in the exact format.
+
+**How to try it:** upload the template ([`fixtures/template.xlsx`](fixtures/template.xlsx)), or click **Run SIMULATED demo** to see a full run with sample replies.
 
 ## Input file
 Excel, two sheets:
@@ -112,17 +117,29 @@ A rejected file also returns 200, with `"ok": false`, `errors: [{ "sheet", "row"
 
 Other endpoints: `GET /api/batches`, `GET /api/batches/:id` (same shape, plus `simulated`, `results`, `timeline`, `failed_replies`), `PATCH /api/batches/:id` with `{ "reminder_wait_minutes": 60 }`, `POST /api/batches/:id/remind` with `{ "inviteId": "INV-001" }`, `POST /api/emails/:id/send`, `PATCH /api/emails/:id` with `{ "body": "…" }`, `POST /api/batches/:id/send-all`, `POST /api/replies` with `{ "batchId", "inviteId", "body" }`, `POST /api/replies/:id/retry`, `POST /api/simulate`.
 
-## Decisions and assumptions
+## Assumptions
+- **JSON endpoint:** the grader may read the screen or an HTTP response, so both exist (see HTTP API).
+- **Human send:** nothing is sent automatically; every email waits for a person to click Send, and is delivered to `TEST_EMAIL` only, never the real address (exam safety).
+- **Simulation:** sample creators and replies, clearly marked SIMULATED, kept in separate batches and never delivered.
+
+## Decisions where the brief is silent
 - Every upload is a separate batch; nothing is overwritten.
 - One summary draft per batch, addressed to every distinct `manager_email` in the file.
+- A creator who names a fee within max (e.g. "I'd do it for 12k") is CONFIRMED at that fee straight away ("agree at that fee"). A revised offer at max waits for the creator's yes.
+- A plain "yes" with no amount confirms at the fee we offered (our email stated it).
 - A creator who clearly agrees to a fee below `standard_fee` is CONFIRMED at that lower fee.
-- A creator who asks not to be emailed again gets no more emails and shows as DECLINED.
-- Sent emails go to `TEST_EMAIL`, not the creator's real address (exam safety).
-- Default reminder wait is 24 hours (1440 minutes). This is a placeholder default, adjustable in the app.
+- "Can you pay more?" with no amount is treated as unclear (one clarification).
+- A fee we can't read clearly (a range like `12-15k`, or two amounts) is unclear, never guessed.
+- One reminder per invitation in total; the wait clock starts when our latest email is actually sent.
+- No email on a creator's decline or after a second unclear reply; the only "polite no" is after a repeated above-max ask.
+- A creator who asks not to be emailed again gets no more emails (on any of their invitations) and shows as DECLINED.
+- Only the email body is editable; subjects keep the required formats.
+- The summary body contains only the result lines.
+- Default reminder wait is 24 hours (1440 minutes), adjustable per upload. This default is our choice; the brief gives no number.
 
 ## Run locally
 ```bash
-cp .env.example .env    # fill in the four values
+cp .env.example .env    # fill in DATABASE_URL, OPENAI_API_KEY, RESEND_API_KEY, TEST_EMAIL
 npm install
 npm run db:migrate      # safe to run again
 npm test

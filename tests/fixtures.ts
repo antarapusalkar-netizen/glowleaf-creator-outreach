@@ -32,8 +32,16 @@ const withInvite = (patch: Record<number, Cell>) => TEMPLATE_INVITE.map((v, i) =
 
 export type Fixture = { file: string; description: string; build: () => Promise<Uint8Array> };
 
+// Size test: 15 made-up test creators in the template's format (fees, campaign etc. copied from the template row).
+const pad = (n: number) => String(n).padStart(3, "0");
+const SIZE_CREATORS: Cell[][] = Array.from({ length: 15 }, (_, i) => [
+  `C${pad(i + 1)}`, `Test Creator ${i + 1}`, `test.creator${i + 1}@example.com`, "Skincare", 10000, 14000,
+]);
+const SIZE_INVITES: Cell[][] = Array.from({ length: 15 }, (_, i) => withInvite({ 0: `INV-${pad(i + 1)}`, 1: `C${pad(i + 1)}` }));
+
 export const GOOD: Fixture[] = [
   { file: "template.xlsx", description: "Template from the brief (1 creator, 1 invitation)", build: () => buildWorkbook([creators(TEMPLATE_CREATOR), invites(TEMPLATE_INVITE)]) },
+  { file: "size-15.xlsx", description: "15 made-up test creators and 15 invitations", build: () => buildWorkbook([creators(...SIZE_CREATORS), invites(...SIZE_INVITES)]) },
 ];
 
 export const BAD: Fixture[] = [

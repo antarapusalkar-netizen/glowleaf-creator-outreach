@@ -264,6 +264,11 @@ export default function Dashboard() {
         </div>
       </section>
 
+      <div className="mt-4 rounded-xl bg-white/60 px-4 py-3 text-sm text-stone-600" data-testid="how-to">
+        <b className="text-stone-800">How to try this:</b> upload the Excel template (Creators + Invitations sheets) to get an offer draft for every
+        invitation, or click <b>Run SIMULATED demo</b> to see a full run with sample replies. No email goes out until you click Send.
+      </div>
+
       {notice && (
         <div
           role="status"
