@@ -2,9 +2,9 @@
 
 MESA Term 2 mid-term. The brand manager uploads one Excel file of creators and invitations. The app drafts every offer, handles replies under fixed fee rules, escalates what needs a human, and drafts one summary when every invitation is settled. **No email is sent until a human clicks Send.**
 
-> Status: **Phase 5 (dashboard, sending, JSON endpoint) done.** Later sections are placeholders, filled in as each phase is built and tested.
+> Status: **Phase 6 (Reply tester, Simulation, timeline, results, reminder controls) done.** Later sections are placeholders, filled in as each phase is built and tested.
 
-- Live app: _TBD (phase 7)_
+- Live app: https://glowleaf-creator-outreach-delta.vercel.app
 - Demo video: _TBD_
 
 ## How it works
@@ -85,6 +85,14 @@ One page ([`src/app/Dashboard.tsx`](src/app/Dashboard.tsx)): upload button → p
 - **Region:** the Neon database is in AWS `us-west-2` (Oregon); `vercel.json` pins functions to Vercel region `pdx1` (Portland, the same AWS region).
 - **No-reply check:** runs every time a batch is opened (`GET /api/batches/:id`), so reminders, NO_RESPONSE and the summary appear when due.
 
+## Extras (phase 6)
+- **Reply tester:** choose an invitation, paste a creator's reply, and see the decision, the reason and any new draft. It uses the real OpenAI classifier; if OpenAI fails, nothing changes and the reply is listed for **Retry**. It is only available on real uploads.
+- **Reminders:** each upload has an adjustable wait (minutes, counted from when you click Send) and a **Send reminder now** button per open invitation. The dashboard refreshes every 60 s while open, and each refresh runs the no-reply check. **There is no background job:** Vercel Hobby cron jobs run at most once a day, with timing up to 59 minutes off ([Vercel docs](https://vercel.com/docs/cron-jobs/usage-and-pricing)), so the check runs whenever the dashboard (or `GET /api/batches/:id`) is opened.
+- **Simulation mode:** **Run SIMULATED demo** creates a *separate* batch with 6 sample creators (campaign and fees taken from the brief's template row) and sample replies: agree within max, ask above max then accept, ask above max twice, "yes, but exclusivity", unclear twice, and silence. They run through the same core rules. Sample replies carry fixed labels, so the run doesn't depend on OpenAI. Emails are only marked "sent (SIMULATED)" and are never delivered; Send is refused for simulated batches. Every screen shows SIMULATED.
+- **Timeline:** each invitation's row expands to show every reply, decision (with its reason) and email, in order.
+- **Results:** once everything is settled, **Copy** or **Download .txt** gives the exact summary lines (`INV-001 | CONFIRMED | 12000`). The same text is in the JSON as `results.text`.
+- The before/after panel was skipped, as decided.
+
 ## HTTP API
 > **Assumption:** it is not known whether the grader reads the screen or an HTTP response, so the upload is also a plain endpoint returning JSON.
 
@@ -102,7 +110,7 @@ One page ([`src/app/Dashboard.tsx`](src/app/Dashboard.tsx)): upload button → p
 ```
 A rejected file also returns 200, with `"ok": false`, `errors: [{ "sheet", "row", "column", "problem" }]`, and no statuses or drafts. No file attached → 400; file over 4 MB → 413; database unreachable → 503; all as JSON with a `message`.
 
-Other endpoints: `GET /api/batches`, `GET /api/batches/:id` (same shape), `POST /api/emails/:id/send`, `PATCH /api/emails/:id` with `{ "body": "…" }`, `POST /api/batches/:id/send-all`.
+Other endpoints: `GET /api/batches`, `GET /api/batches/:id` (same shape, plus `simulated`, `results`, `timeline`, `failed_replies`), `PATCH /api/batches/:id` with `{ "reminder_wait_minutes": 60 }`, `POST /api/batches/:id/remind` with `{ "inviteId": "INV-001" }`, `POST /api/emails/:id/send`, `PATCH /api/emails/:id` with `{ "body": "…" }`, `POST /api/batches/:id/send-all`, `POST /api/replies` with `{ "batchId", "inviteId", "body" }`, `POST /api/replies/:id/retry`, `POST /api/simulate`.
 
 ## Decisions and assumptions
 - Every upload is a separate batch; nothing is overwritten.

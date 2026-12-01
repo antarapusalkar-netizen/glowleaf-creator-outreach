@@ -1,5 +1,6 @@
 "use client";
-// The one-page dashboard: upload → plain-language errors → status board → summary → drafts with Send / Edit.
+// The one-page dashboard: upload → plain-language errors → status board (+ timeline) → results → summary →
+// Reply tester → drafts with Send / Edit. Simulation mode creates a separate batch, marked SIMULATED everywhere.
 // Every network call is wrapped so the page never breaks; problems show as messages.
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -26,16 +27,22 @@ type Draft = {
   edited: boolean;
   blocked_reason: string | null;
 };
+type TimelineEntry = { at: string; type: string; text: string };
 type View = {
   ok: boolean;
-  batch: { id: string; file_name: string; uploaded_at: string; mode: string; valid: boolean };
+  simulated: boolean;
+  batch: { id: string; file_name: string; uploaded_at: string; mode: string; valid: boolean; reminder_wait_minutes: number };
   errors: FileError[];
   statuses: StatusRow[];
   drafts: Draft[];
   summary: Draft | null;
+  results: { ready: boolean; text: string | null };
+  timeline: Record<string, TimelineEntry[]>;
+  failed_replies: { id: string; invite_id: string; body: string; error: string }[];
 };
 type BatchItem = { id: string; file_name: string; uploaded_at: string; mode: string; valid: boolean };
 type Notice = { tone: "ok" | "error" | "info"; text: string } | null;
+type ReplyOutcome = { ok: boolean; status?: string; reason?: string; message?: string; retryable?: boolean; replyId?: string; newDrafts: Draft[] };
 
 const KIND_LABEL: Record<string, string> = {
   offer: "Offer",
@@ -62,6 +69,8 @@ const STATE_STYLE: Record<Draft["state"], string> = {
   Failed: "bg-rose-50 text-rose-700 ring-rose-300",
 };
 
+const SimTag = () => <span className="rounded bg-violet-100 px-2 py-0.5 text-xs font-bold tracking-wide text-violet-800">SIMULATED</span>;
+
 /** fetch that never throws: always returns JSON-ish data with ok + message. */
 async function call<T = Record<string, unknown>>(url: string, init?: RequestInit): Promise<T & { ok: boolean; message?: string }> {
   try {
@@ -70,12 +79,15 @@ async function call<T = Record<string, unknown>>(url: string, init?: RequestInit
     try {
       return JSON.parse(text);
     } catch {
-      return { ok: false, message: res.status === 413 ? "The file is too large to upload." : `The server answered unexpectedly (${res.status}). Please try again.` } as unknown as T & { ok: boolean };
+      return { ok: false, message: res.status === 413 ? "The file is too large to upload." : `The server answered unexpectedly (${res.status}). Please try again.` } as unknown as T & {
+        ok: boolean;
+      };
     }
   } catch {
     return { ok: false, message: "Could not reach the app. Check your connection and try again." } as unknown as T & { ok: boolean };
   }
 }
+const jsonInit = (method: string, body: unknown): RequestInit => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
 const fmtFee = (n: number | null) => (n === null ? "—" : `Rs ${n.toLocaleString("en-IN")}`);
 const fmtTime = (s: string) => new Date(s).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
@@ -84,6 +96,7 @@ export default function Dashboard() {
   const [batches, setBatches] = useState<BatchItem[]>([]);
   const [view, setView] = useState<View | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [simulating, setSimulating] = useState(false);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
   const [busy, setBusy] = useState<Record<string, boolean>>({});
@@ -96,12 +109,12 @@ export default function Dashboard() {
     return r.ok ? r.batches : [];
   }, []);
 
-  const loadView = useCallback(async (id: string) => {
-    setLoading(true);
+  const loadView = useCallback(async (id: string, quiet = false) => {
+    if (!quiet) setLoading(true);
     const r = await call<View>(`/api/batches/${id}`);
-    setLoading(false);
+    if (!quiet) setLoading(false);
     if (r.batch) setView(r);
-    else setNotice({ tone: "error", text: r.message ?? "Could not load this upload." });
+    else if (!quiet) setNotice({ tone: "error", text: r.message ?? "Could not load this upload." });
   }, []);
 
   useEffect(() => {
@@ -109,6 +122,17 @@ export default function Dashboard() {
       if (list[0]) loadView(list[0].id);
     });
   }, [loadBatches, loadView]);
+
+  // Live board: refresh every 60 s while the page is visible. Opening a batch also runs the no-reply check.
+  const viewId = view?.batch.id;
+  const viewIsLive = !!view && view.batch.valid && !view.simulated;
+  useEffect(() => {
+    if (!viewId || !viewIsLive) return;
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") loadView(viewId, true);
+    }, 60000);
+    return () => clearInterval(t);
+  }, [viewId, viewIsLive, loadView]);
 
   async function upload(file: File) {
     setUploading(true);
@@ -132,26 +156,38 @@ export default function Dashboard() {
     }
   }
 
+  async function simulate() {
+    setSimulating(true);
+    setNotice(null);
+    const r = await call<View>("/api/simulate", { method: "POST" });
+    setSimulating(false);
+    if (r.batch) {
+      setView(r);
+      loadBatches();
+      setNotice({ tone: "info", text: "SIMULATED run finished: 6 sample creators, sample replies. It is kept separate from real uploads and no email was delivered." });
+    } else setNotice({ tone: "error", text: r.message ?? "Simulation failed. Please try again." });
+  }
+
   async function act(id: string, fn: () => Promise<{ ok: boolean; message?: string }>) {
     setBusy((b) => ({ ...b, [id]: true }));
     const r = await fn();
     setNotice({ tone: r.ok ? "ok" : "error", text: r.message ?? (r.ok ? "Done." : "Something went wrong.") });
-    if (view) await loadView(view.batch.id);
+    if (view) await loadView(view.batch.id, true);
     setBusy((b) => ({ ...b, [id]: false })); // only after the card shows the new state
     return r;
   }
 
   const send = (d: Draft) => act(d.id, () => call(`/api/emails/${d.id}/send`, { method: "POST" }));
-  const save = (d: Draft, body: string) =>
-    act(d.id, () => call(`/api/emails/${d.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ body }) }));
+  const save = (d: Draft, body: string) => act(d.id, () => call(`/api/emails/${d.id}`, jsonInit("PATCH", { body })));
+  const remindNow = (inviteId: string) => act(`remind-${inviteId}`, () => call(`/api/batches/${view!.batch.id}/remind`, jsonInit("POST", { inviteId })));
 
   async function sendAllNow() {
     if (!view) return;
     setSendingAll(true);
     const r = await call(`/api/batches/${view.batch.id}/send-all`, { method: "POST" });
-    setSendingAll(false);
     setNotice({ tone: r.ok ? "ok" : "error", text: r.message ?? "Send all finished." });
-    await loadView(view.batch.id);
+    await loadView(view.batch.id, true);
+    setSendingAll(false);
   }
 
   const sendable = view?.drafts.filter((d) => d.state !== "Sent" && !d.blocked_reason) ?? [];
@@ -161,6 +197,7 @@ export default function Dashboard() {
   const orderedDrafts = view
     ? [...view.drafts].filter((d) => d.kind !== "summary").sort((a, b) => Number(b.kind === "escalation") - Number(a.kind === "escalation"))
     : [];
+  const sim = !!view?.simulated;
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
@@ -174,7 +211,7 @@ export default function Dashboard() {
           <label className="flex flex-col text-sm text-stone-500">
             Upload
             <select
-              className="mt-1 rounded-lg border border-stone-300 bg-white px-3 py-2 text-stone-800 shadow-sm"
+              className="mt-1 max-w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-stone-800 shadow-sm sm:max-w-xs"
               value={view?.batch.id ?? ""}
               onChange={(e) => e.target.value && loadView(e.target.value)}
             >
@@ -205,7 +242,7 @@ export default function Dashboard() {
         />
         <button
           onClick={() => fileRef.current?.click()}
-          disabled={uploading}
+          disabled={uploading || simulating}
           className="rounded-xl bg-emerald-700 px-6 py-3 text-base font-semibold text-white shadow hover:bg-emerald-800 disabled:opacity-60"
         >
           {uploading ? "Checking your file…" : "Upload creator list (.xlsx)"}
@@ -214,13 +251,24 @@ export default function Dashboard() {
           Two sheets: <b>Creators</b> (creator_id, name, email, niche, standard_fee, max_fee) and <b>Invitations</b> (invite_id, creator_id, campaign,
           deliverables, post_deadline, manager_email).
         </p>
+        <div className="mt-4 border-t border-stone-100 pt-4">
+          <button
+            onClick={simulate}
+            disabled={simulating || uploading}
+            data-testid="simulate"
+            className="rounded-lg border border-violet-300 bg-violet-50 px-4 py-2 text-sm font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-60"
+          >
+            {simulating ? "Running SIMULATED demo…" : "Run SIMULATED demo"}
+          </button>
+          <p className="mt-1 text-xs text-stone-400">Sample creators and sample replies, kept separate from real uploads. No email is delivered.</p>
+        </div>
       </section>
 
       {notice && (
         <div
           role="status"
           className={`mt-4 rounded-xl px-4 py-3 text-sm ${
-            notice.tone === "ok" ? "bg-emerald-50 text-emerald-800" : notice.tone === "error" ? "bg-rose-50 text-rose-800" : "bg-sky-50 text-sky-800"
+            notice.tone === "ok" ? "bg-emerald-50 text-emerald-800" : notice.tone === "error" ? "bg-rose-50 text-rose-800" : "bg-violet-50 text-violet-800"
           }`}
         >
           {notice.text}
@@ -232,10 +280,15 @@ export default function Dashboard() {
 
       {view && (
         <>
-          <p className="mt-6 text-sm text-stone-500">
-            {view.batch.mode === "simulated" && <span className="mr-2 rounded bg-violet-100 px-2 py-0.5 font-semibold text-violet-800">SIMULATED</span>}
-            Showing <b className="text-stone-700">{view.batch.file_name}</b>, uploaded {fmtTime(view.batch.uploaded_at)}
-          </p>
+          {sim ? (
+            <div className="mt-6 rounded-xl border-2 border-violet-300 bg-violet-50 px-4 py-3 text-sm text-violet-900" data-testid="sim-banner">
+              <b>SIMULATED</b>: sample creators and sample replies, run through the same rules. Not real results; no email was delivered.
+            </div>
+          ) : (
+            <p className="mt-6 text-sm text-stone-500">
+              Showing <b className="text-stone-700">{view.batch.file_name}</b>, uploaded {fmtTime(view.batch.uploaded_at)}
+            </p>
+          )}
 
           {/* Validation errors */}
           {!view.batch.valid && (
@@ -261,7 +314,7 @@ export default function Dashboard() {
               {/* Progress */}
               <section className="mt-4 rounded-2xl bg-white p-6 shadow-sm">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h2 className="text-lg font-semibold">Progress</h2>
+                  <h2 className="flex items-center gap-2 text-lg font-semibold">Progress {sim && <SimTag />}</h2>
                   <span className="text-sm text-stone-500">
                     {settled} of {total} settled
                   </span>
@@ -276,47 +329,36 @@ export default function Dashboard() {
                     </span>
                   ))}
                 </div>
+                {!sim && <ReminderWait view={view} onSaved={(m, ok) => setNotice({ tone: ok ? "ok" : "error", text: m })} />}
               </section>
 
-              {/* Status board */}
+              {/* Status board with timeline */}
               <section className="mt-4 overflow-hidden rounded-2xl bg-white shadow-sm" data-testid="status-board">
-                <h2 className="px-6 pt-6 text-lg font-semibold">Status board</h2>
-                <div className="overflow-x-auto">
-                  <table className="mt-3 w-full min-w-[640px] text-left text-sm">
-                    <thead className="border-b border-stone-200 text-stone-500">
-                      <tr>
-                        <th className="px-6 py-2 font-medium">Invite</th>
-                        <th className="px-3 py-2 font-medium">Creator</th>
-                        <th className="px-3 py-2 font-medium">Status</th>
-                        <th className="px-3 py-2 font-medium">What&apos;s happening</th>
-                        <th className="px-6 py-2 text-right font-medium">Fee</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {view.statuses.map((s) => (
-                        <tr key={s.invite_id} className="border-b border-stone-100 last:border-0">
-                          <td className="px-6 py-3 font-mono text-xs">{s.invite_id}</td>
-                          <td className="px-3 py-3">
-                            <div className="font-medium">{s.creator_name}</div>
-                            <div className="text-xs text-stone-500">{s.campaign}</div>
-                          </td>
-                          <td className="px-3 py-3">
-                            <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS_STYLE[s.status] ?? ""}`}>{s.status}</span>
-                          </td>
-                          <td className="px-3 py-3 text-stone-700">{s.status_text}</td>
-                          <td className="px-6 py-3 text-right tabular-nums">{fmtFee(s.agreed_fee)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <h2 className="flex items-center gap-2 px-6 pt-6 text-lg font-semibold">Status board {sim && <SimTag />}</h2>
+                <ul className="mt-3 divide-y divide-stone-100 border-t border-stone-200">
+                  {view.statuses.map((s) => (
+                    <StatusItem
+                      key={s.invite_id}
+                      s={s}
+                      sim={sim}
+                      timeline={view.timeline[s.invite_id] ?? []}
+                      busy={!!busy[`remind-${s.invite_id}`]}
+                      onRemind={() => remindNow(s.invite_id)}
+                    />
+                  ))}
+                </ul>
               </section>
+
+              {/* Results (exact summary format) */}
+              <Results view={view} onCopied={(m) => setNotice({ tone: "ok", text: m })} />
 
               {/* Summary */}
               {view.summary ? (
                 <section className="mt-4 rounded-2xl border border-emerald-300 bg-emerald-50/50 p-1 shadow-sm" data-testid="summary">
-                  <p className="px-5 pt-4 text-sm font-semibold text-emerald-800">All invitations are settled. Summary ready for the manager:</p>
-                  <DraftCard d={view.summary} busy={!!busy[view.summary.id]} onSend={send} onSave={save} />
+                  <p className="flex items-center gap-2 px-5 pt-4 text-sm font-semibold text-emerald-800">
+                    All invitations are settled. Summary ready for the manager: {sim && <SimTag />}
+                  </p>
+                  <DraftCard d={view.summary} sim={sim} busy={!!busy[view.summary.id]} onSend={send} onSave={save} />
                 </section>
               ) : (
                 <p className="mt-4 rounded-2xl bg-white px-6 py-4 text-sm text-stone-500 shadow-sm">
@@ -324,24 +366,40 @@ export default function Dashboard() {
                 </p>
               )}
 
+              {/* Reply tester (real uploads only) */}
+              {!sim && (
+                <ReplyTester
+                  key={view.batch.id}
+                  view={view}
+                  onDone={(v) => setView(v)}
+                  onMessage={(tone, text) => setNotice({ tone, text })}
+                />
+              )}
+
               {/* Drafts */}
               <section className="mt-8">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h2 className="text-lg font-semibold">Emails</h2>
-                    <p className="text-sm text-stone-500">Sent emails go to the test inbox only (exam safety); each card shows the real address it would go to.</p>
+                    <h2 className="flex items-center gap-2 text-lg font-semibold">Emails {sim && <SimTag />}</h2>
+                    <p className="text-sm text-stone-500">
+                      {sim
+                        ? "SIMULATED: these emails were never delivered."
+                        : "Sent emails go to the test inbox only (exam safety); each card shows the real address it would go to."}
+                    </p>
                   </div>
-                  <button
-                    onClick={sendAllNow}
-                    disabled={sendingAll || sendable.length === 0}
-                    className="rounded-lg bg-stone-900 px-4 py-2 text-sm font-semibold text-white hover:bg-stone-700 disabled:opacity-40"
-                  >
-                    {sendingAll ? "Sending…" : `Send all (${sendable.length})`}
-                  </button>
+                  {!sim && (
+                    <button
+                      onClick={sendAllNow}
+                      disabled={sendingAll || sendable.length === 0}
+                      className="rounded-lg bg-stone-900 px-4 py-2 text-sm font-semibold text-white hover:bg-stone-700 disabled:opacity-40"
+                    >
+                      {sendingAll ? "Sending…" : `Send all (${sendable.length})`}
+                    </button>
+                  )}
                 </div>
                 <div className="space-y-3">
                   {orderedDrafts.map((d) => (
-                    <DraftCard key={d.id} d={d} busy={!!busy[d.id] || sendingAll} onSend={send} onSave={save} />
+                    <DraftCard key={d.id} d={d} sim={sim} busy={!!busy[d.id] || sendingAll} onSend={send} onSave={save} />
                   ))}
                 </div>
               </section>
@@ -353,13 +411,255 @@ export default function Dashboard() {
   );
 }
 
+function StatusItem({
+  s,
+  sim,
+  timeline,
+  busy,
+  onRemind,
+}: {
+  s: StatusRow;
+  sim: boolean;
+  timeline: TimelineEntry[];
+  busy: boolean;
+  onRemind: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li className="px-6 py-4" data-testid="status-row" data-invite={s.invite_id}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <span className="w-16 font-mono text-xs">{s.invite_id}</span>
+        <div className="min-w-[9rem] flex-1">
+          <div className="flex items-center gap-2 font-medium">
+            {s.creator_name} {sim && <SimTag />}
+          </div>
+          <div className="text-xs text-stone-500">{s.campaign}</div>
+        </div>
+        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS_STYLE[s.status] ?? ""}`}>{s.status}</span>
+        <span className="w-24 text-right text-sm tabular-nums">{fmtFee(s.agreed_fee)}</span>
+      </div>
+      <p className="mt-2 text-sm text-stone-700">{s.status_text}</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button onClick={() => setOpen((o) => !o)} className="rounded-md px-2 py-1 text-xs font-medium text-emerald-800 hover:bg-emerald-50" aria-expanded={open}>
+          {open ? "Hide timeline" : `Timeline (${timeline.length})`}
+        </button>
+        {!sim && s.status === "AWAITING_REPLY" && (
+          <button onClick={onRemind} disabled={busy} className="rounded-md px-2 py-1 text-xs font-medium text-stone-600 hover:bg-stone-100 disabled:opacity-50">
+            {busy ? "Checking…" : "Send reminder now"}
+          </button>
+        )}
+      </div>
+      {open && (
+        <ol className="mt-3 space-y-2 border-l-2 border-emerald-200 pl-4" data-testid="timeline">
+          {timeline.length === 0 && <li className="text-sm text-stone-400">Nothing yet.</li>}
+          {timeline.map((t, i) => (
+            <li key={i} className="text-sm">
+              <span className="mr-2 text-xs text-stone-400">{fmtTime(t.at)}</span>
+              <span className={t.type === "reply" ? "italic text-stone-600" : "text-stone-800"}>{t.text}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </li>
+  );
+}
+
+function ReminderWait({ view, onSaved }: { view: View; onSaved: (msg: string, ok: boolean) => void }) {
+  const [minutes, setMinutes] = useState(String(view.batch.reminder_wait_minutes));
+  const [saving, setSaving] = useState(false);
+  useEffect(() => setMinutes(String(view.batch.reminder_wait_minutes)), [view.batch.reminder_wait_minutes]);
+  return (
+    <form
+      className="mt-4 flex flex-wrap items-center gap-2 border-t border-stone-100 pt-4 text-sm text-stone-600"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setSaving(true);
+        const r = await call(`/api/batches/${view.batch.id}`, jsonInit("PATCH", { reminder_wait_minutes: Number(minutes) }));
+        setSaving(false);
+        onSaved(r.message ?? (r.ok ? "Saved." : "Could not save."), r.ok);
+      }}
+    >
+      <label htmlFor="wait">If a creator doesn&apos;t reply, draft one reminder after</label>
+      <input
+        id="wait"
+        type="number"
+        min={1}
+        step={1}
+        value={minutes}
+        onChange={(e) => setMinutes(e.target.value)}
+        className="w-24 rounded-md border border-stone-300 px-2 py-1"
+      />
+      <span>minutes (counted from when you click Send).</span>
+      <button disabled={saving} className="rounded-md border border-stone-300 px-3 py-1 hover:bg-stone-50 disabled:opacity-50">
+        {saving ? "Saving…" : "Save"}
+      </button>
+    </form>
+  );
+}
+
+function Results({ view, onCopied }: { view: View; onCopied: (msg: string) => void }) {
+  if (!view.results.ready || !view.results.text) return null;
+  const text = view.results.text;
+  const name = `${view.simulated ? "SIMULATED-" : ""}creator-outreach-summary.txt`;
+  return (
+    <section className="mt-4 rounded-2xl bg-white p-6 shadow-sm" data-testid="results">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 text-lg font-semibold">Results {view.simulated && <SimTag />}</h2>
+        <div className="flex gap-2">
+          <button
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(text);
+                onCopied("Results copied.");
+              } catch {
+                onCopied("Copy isn't allowed in this browser; use Download instead.");
+              }
+            }}
+            className="rounded-lg border border-stone-300 px-3 py-1.5 text-sm hover:bg-stone-50"
+          >
+            Copy
+          </button>
+          <button
+            onClick={() => {
+              const url = URL.createObjectURL(new Blob([text + "\n"], { type: "text/plain" }));
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = name;
+              a.click();
+              URL.revokeObjectURL(url);
+            }}
+            className="rounded-lg bg-emerald-700 px-3 py-1.5 text-sm font-semibold text-white hover:bg-emerald-800"
+          >
+            Download .txt
+          </button>
+        </div>
+      </div>
+      <pre className="mt-3 overflow-x-auto rounded-lg bg-stone-50 p-3 font-mono text-sm" data-testid="results-text">
+        {text}
+      </pre>
+    </section>
+  );
+}
+
+function ReplyTester({ view, onDone, onMessage }: { view: View; onDone: (v: View) => void; onMessage: (tone: "ok" | "error", text: string) => void }) {
+  const open = view.statuses.filter((s) => s.status === "AWAITING_REPLY");
+  const [inviteId, setInviteId] = useState(open[0]?.invite_id ?? view.statuses[0]?.invite_id ?? "");
+  const [text, setText] = useState("");
+  const [working, setWorking] = useState(false);
+  const [outcome, setOutcome] = useState<ReplyOutcome | null>(null);
+
+  async function run(fn: () => Promise<{ ok: boolean; view?: View } & Record<string, unknown>>) {
+    setWorking(true);
+    const before = new Set(view.drafts.map((d) => d.id));
+    const r = await fn();
+    setWorking(false);
+    const v = r.view;
+    if (v?.batch) onDone(v);
+    setOutcome({
+      ok: r.ok,
+      status: r.status as string | undefined,
+      reason: r.reason as string | undefined,
+      message: r.message as string | undefined,
+      retryable: r.retryable as boolean | undefined,
+      replyId: r.replyId as string | undefined,
+      newDrafts: v?.drafts.filter((d) => !before.has(d.id)) ?? [],
+    });
+    if (r.ok) setText("");
+    onMessage(r.ok ? "ok" : "error", r.ok ? `Reply processed: ${r.status}` : ((r.message as string) ?? "Could not process the reply."));
+  }
+
+  return (
+    <section className="mt-8 rounded-2xl bg-white p-6 shadow-sm" data-testid="reply-tester">
+      <h2 className="text-lg font-semibold">Reply tester</h2>
+      <p className="text-sm text-stone-500">Paste a creator&apos;s reply. OpenAI only labels it; the fee rules in code decide what happens.</p>
+      <div className="mt-4 grid gap-3 sm:grid-cols-[12rem_1fr]">
+        <select value={inviteId} onChange={(e) => setInviteId(e.target.value)} className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm" aria-label="Invitation">
+          {view.statuses.map((s) => (
+            <option key={s.invite_id} value={s.invite_id}>
+              {s.invite_id} · {s.creator_name} ({s.status === "AWAITING_REPLY" ? "open" : s.status})
+            </option>
+          ))}
+        </select>
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="e.g. I'd do it for 12k"
+          aria-label="Creator reply"
+          className="h-24 rounded-lg border border-stone-300 p-3 text-sm"
+        />
+      </div>
+      <button
+        disabled={working || !text.trim() || !inviteId}
+        onClick={() => run(() => call("/api/replies", jsonInit("POST", { batchId: view.batch.id, inviteId, body: text })))}
+        className="mt-3 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+      >
+        {working ? "Reading reply…" : "Process reply"}
+      </button>
+
+      {outcome && (
+        <div className={`mt-4 rounded-xl p-4 text-sm ${outcome.ok ? "bg-emerald-50" : "bg-rose-50"}`} data-testid="reply-outcome">
+          {outcome.ok ? (
+            <>
+              <p>
+                <b>Decision:</b> {outcome.status}
+              </p>
+              <p className="mt-1">
+                <b>Why:</b> {outcome.reason}
+              </p>
+              <p className="mt-2 font-medium">{outcome.newDrafts.length ? "New draft(s):" : "No new email drafted."}</p>
+              {outcome.newDrafts.map((d) => (
+                <div key={d.id} className="mt-2 rounded-lg bg-white p-3">
+                  <div className="text-xs text-stone-500">
+                    {KIND_LABEL[d.kind] ?? d.kind} · To {d.to}
+                  </div>
+                  <div className="font-medium">{d.subject}</div>
+                  <pre className="mt-1 whitespace-pre-wrap font-sans text-stone-700">{d.body}</pre>
+                </div>
+              ))}
+            </>
+          ) : (
+            <>
+              <p className="text-rose-800">{outcome.message}</p>
+              {outcome.retryable && outcome.replyId && (
+                <p className="mt-1 text-stone-600">The invitation was not changed. Nothing was guessed.</p>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {view.failed_replies.length > 0 && (
+        <div className="mt-4 space-y-2">
+          <p className="text-sm font-medium text-stone-700">Replies waiting for a retry:</p>
+          {view.failed_replies.map((r) => (
+            <div key={r.id} className="flex flex-wrap items-center gap-3 rounded-lg bg-amber-50 px-3 py-2 text-sm">
+              <span className="font-mono text-xs">{r.invite_id}</span>
+              <span className="flex-1 italic">&quot;{r.body}&quot;</span>
+              <span className="text-xs text-amber-800">{r.error}</span>
+              <button
+                disabled={working}
+                onClick={() => run(() => call(`/api/replies/${r.id}/retry`, { method: "POST" }))}
+                className="rounded-md border border-amber-300 px-2 py-1 text-xs hover:bg-amber-100 disabled:opacity-50"
+              >
+                Retry
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function DraftCard({
   d,
+  sim,
   busy,
   onSend,
   onSave,
 }: {
   d: Draft;
+  sim: boolean;
   busy: boolean;
   onSend: (d: Draft) => Promise<unknown>;
   onSave: (d: Draft, body: string) => Promise<{ ok: boolean }>;
@@ -372,6 +672,7 @@ function DraftCard({
   return (
     <article className="rounded-2xl bg-white p-5 shadow-sm" data-testid="draft" data-kind={d.kind} data-state={d.state}>
       <div className="flex flex-wrap items-center gap-2 text-xs">
+        {sim && <SimTag />}
         <span className={`rounded-full px-2.5 py-1 font-semibold ring-1 ${STATE_STYLE[d.state]}`}>{d.state}</span>
         <span className="rounded-full bg-stone-100 px-2.5 py-1 text-stone-600">{KIND_LABEL[d.kind] ?? d.kind}</span>
         {d.invite_id && <span className="font-mono text-stone-500">{d.invite_id}</span>}
@@ -394,7 +695,7 @@ function DraftCard({
         <pre className="mt-3 whitespace-pre-wrap rounded-lg bg-stone-50 p-3 font-sans text-sm text-stone-800">{d.body}</pre>
       )}
 
-      {sent && d.delivery_note && <p className="mt-3 text-sm font-medium text-emerald-700">✓ {d.delivery_note}</p>}
+      {sent && d.delivery_note && <p className={`mt-3 text-sm font-medium ${sim ? "text-violet-700" : "text-emerald-700"}`}>✓ {d.delivery_note}</p>}
       {d.state === "Failed" && d.last_error && <p className="mt-3 text-sm text-rose-700">Send failed: {d.last_error} You can retry.</p>}
       {d.blocked_reason && <p className="mt-3 text-sm text-stone-500">{d.blocked_reason}</p>}
 
